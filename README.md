@@ -4,21 +4,22 @@
 [![Update news](https://github.com/marsidmali/Crypto-News-Assistant/actions/workflows/update-news.yml/badge.svg)](https://github.com/marsidmali/Crypto-News-Assistant/actions/workflows/update-news.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-Collects crypto news from ten publishers every hour, has a language model summarise each article and
+Collects crypto news from ten publishers every three hours, has a language model summarise each article and
 judge its sentiment, and answers your questions with links to the articles it used.
 
 - **News page**: search, filter by coin, source and sentiment, and see which coins get good or bad news.
 - **Ask page**: a chat assistant that looks up the collected news and cites it.
 - **JSON API**: the same data and assistant for other programs.
 
-It works with OpenAI, Anthropic, or Ollama models, either in Ollama's cloud or on your computer.
+It can run entirely for free, with a small Ollama model on GitHub's machines and Groq's free plan. It
+also works with OpenAI, Anthropic and Ollama's cloud.
 Without any model it still collects, lists and searches news.
 
 ## How it works
 
 ```mermaid
 flowchart LR
-    feeds[RSS feeds] --> job[Hourly GitHub Actions job]
+    feeds[RSS feeds] --> job[Scheduled GitHub Actions job]
     llm[Language model] <--> job
     job -->|publishes news.db| branch[(data branch)]
     branch --> ui[Streamlit web app]
@@ -65,32 +66,36 @@ installing fails with a certificate error, set `UV_SYSTEM_CERTS=1`.
 
 ## Put it online for free
 
-**1. Turn on the hourly job.** In the GitHub repository, open *Settings → Secrets and variables →
-Actions* and add:
+**1. Start the scheduled job.** Open *Actions → Update news → Run workflow*. It creates the `data`
+branch, and from then on it runs every three hours. No key is needed: a small Ollama model runs on
+GitHub's machine, which is free for public repositories.
 
-- a **variable** `LLM_MODEL`, for example `ollama:gpt-oss:120b` or `openai:gpt-6-luna`
-- a **secret** with the matching key: `OLLAMA_API_KEY`, `OPENAI_API_KEY` or `ANTHROPIC_API_KEY`
+For better summaries, use a larger hosted model. Under *Settings → Secrets and variables → Actions*,
+add a **variable** `LLM_MODEL`, for example `openai:gpt-6-luna`, and a **secret** with the matching
+key, for example `OPENAI_API_KEY`.
 
-Then open *Actions → Update news → Run workflow*. This creates the `data` branch. From then on it
-runs every hour.
-
-**2. Publish the web app.** Sign in to [Streamlit Community Cloud](https://share.streamlit.io) with
-GitHub, choose *Create app*, and select this repository, the `main` branch and `streamlit_app.py`.
-Under *Advanced settings → Secrets*, paste:
+**2. Publish the web app.** Create a free key at [Groq](https://console.groq.com/keys), which answers
+the questions on the Ask page. Then sign in to
+[Streamlit Community Cloud](https://share.streamlit.io) with GitHub, choose *Create app*, and select
+this repository, the `main` branch and `streamlit_app.py`. Under *Advanced settings → Secrets*, paste:
 
 ```toml
 SNAPSHOT_URL = "https://raw.githubusercontent.com/marsidmali/Crypto-News-Assistant/data/news.db"
-LLM_MODEL = "ollama:gpt-oss:120b"
-OLLAMA_API_KEY = "your key"
+LLM_MODEL = "groq:openai/gpt-oss-120b"
+GROQ_API_KEY = "your key"
+QUESTIONS_PER_DAY = "30"
 ```
 
 You get a public `https://….streamlit.app` address.
 
 Good to know:
 
-- **Cost**: anyone with the address can ask questions on your key. The app stops at
-  `QUESTIONS_PER_DAY`, but that count restarts with the app, so also set a spending limit at your
-  model provider.
+- **Limits**: Groq's free plan has a [daily limit](https://console.groq.com/docs/rate-limits), enough for
+  a few dozen questions. If you use a paid model instead, anyone with the address can spend your
+  money: the app stops at `QUESTIONS_PER_DAY`, but that count restarts with the app, so also set a
+  spending limit at the provider.
+- **Speed**: the free model needs time for each article, so a run stops analysing after
+  `MAX_ANALYSIS_MINUTES`. The remaining articles show the publisher's excerpt until a later run.
 - **Sleep**: Streamlit puts an app to sleep after 12 hours without visitors. The next visitor wakes it.
 - **Pauses**: GitHub turns off scheduled jobs in public repositories after 60 days without activity,
   and may delay them when busy. You can turn the job on again on the *Actions* page.
@@ -115,8 +120,8 @@ uv run mypy
 ```
 
 The tests need no network and no API key. What they cannot cover, the *Live check* workflow does: on
-every push to a branch it reads all the real feeds and, if a model is set up, has it analyse five
-articles and answer a question.
+every push to a branch it reads all the real feeds, and has a real model analyse six articles and answer
+a question.
 
 ## Disclaimer
 

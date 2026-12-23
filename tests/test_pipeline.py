@@ -92,6 +92,19 @@ def test_analysis_stops_when_a_whole_batch_fails(tmp_path: Path, make_article: M
     assert report.new_articles == 20
 
 
+def test_analysis_keeps_what_is_done_when_its_time_is_up(
+    tmp_path: Path, make_article: MakeArticle
+) -> None:
+    async def slow(article: FetchedArticle, model: str) -> ArticleAnalysis:
+        await asyncio.sleep(0.2)
+        return ArticleAnalysis(summary="Done", sentiment="neutral", coins=[])
+
+    config = settings(tmp_path, max_analysis_minutes=0.1 / 60)
+    fetch = fetching(*(make_article(f"a{i}") for i in range(PARALLEL_ANALYSES + 1)))
+    report = asyncio.run(ingest(config, fetch=fetch, analyse=slow, embedder=TopicEmbedder()))
+    assert (report.analysed, report.analysis_error) == (PARALLEL_ANALYSES, None)
+
+
 def test_without_a_model_the_news_is_still_collected(
     tmp_path: Path, make_article: MakeArticle
 ) -> None:

@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import time
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 
@@ -26,11 +27,18 @@ class NoNewsSourceError(RuntimeError):
 
 
 async def _analyse_new(
-    store: Store, articles: list[FetchedArticle], model: str, analyse: Analyse
+    store: Store, articles: list[FetchedArticle], model: str, minutes: float, analyse: Analyse
 ) -> tuple[int, str | None]:
-    """Analyse the articles and return how many succeeded, and why it stopped early if it did."""
+    """Analyse articles until all are done or the time is up. Later runs catch up on the rest.
+
+    Returns how many succeeded, and what went wrong if it had to give up.
+    """
     done = 0
+    deadline = time.monotonic() + minutes * 60
     for start in range(0, len(articles), PARALLEL_ANALYSES):
+        if time.monotonic() >= deadline:
+            logger.info("Out of time with %d articles left to analyse", len(articles) - start)
+            break
         batch = articles[start : start + PARALLEL_ANALYSES]
         results = await asyncio.gather(
             *(analyse(article, model) for article in batch), return_exceptions=True
@@ -88,7 +96,11 @@ async def ingest(
         waiting = [article for id_, article in articles.items() if id_ not in known]
         waiting.sort(key=lambda article: article.published_at, reverse=True)
         analysed, analysis_error = await _analyse_new(
-            store, waiting[: settings.max_analyses_per_run], settings.llm_model, analyse
+            store,
+            waiting[: settings.max_analyses_per_run],
+            settings.llm_model,
+            settings.max_analysis_minutes,
+            analyse,
         )
     if settings.embeddings_enabled:
         _embed_new(store, embedder or LocalEmbedder())

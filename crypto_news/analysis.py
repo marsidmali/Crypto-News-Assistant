@@ -1,11 +1,12 @@
 """Turns one article into a summary, a sentiment and the coins it is about."""
 
-from pydantic_ai import Agent
+from pydantic_ai import Agent, NativeOutput
+from pydantic_ai.models import Model, infer_model
 
 from crypto_news.models import ArticleAnalysis, FetchedArticle
 
-# Enough for the substance of a news story, and it bounds the cost of one analysis.
-MAX_BODY_LENGTH = 8000
+# News puts the substance first. The limit bounds the cost, or the time on a slow computer.
+MAX_BODY_LENGTH = 4000
 
 _analyst = Agent(
     output_type=ArticleAnalysis,
@@ -19,10 +20,16 @@ _analyst = Agent(
 )
 
 
-async def analyse(article: FetchedArticle, model: str) -> ArticleAnalysis:
+async def analyse(article: FetchedArticle, model: Model | str) -> ArticleAnalysis:
+    model = infer_model(model)
     prompt = (
         f"<article>\nSource: {article.source}\nTitle: {article.title}\n\n"
         f"{(article.body or article.excerpt)[:MAX_BODY_LENGTH]}\n</article>"
     )
+    if model.system == "ollama" and model.profile.get("supports_json_schema_output"):
+        # A local Ollama server can force the reply into our schema. Small models need that.
+        # Its cloud cannot, so there the model returns the result through a tool call.
+        native = await _analyst.run(prompt, model=model, output_type=NativeOutput(ArticleAnalysis))
+        return native.output
     result = await _analyst.run(prompt, model=model)
     return result.output

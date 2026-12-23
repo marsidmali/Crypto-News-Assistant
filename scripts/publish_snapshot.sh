@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Publishes the database as the only file in the only commit of the `data` branch.
-# Replacing that commit each time keeps hourly binary files from growing the repository.
+# Replacing that commit each time keeps the binary files from growing the repository.
 set -euo pipefail
 
 database="${DATABASE_PATH:-data/news.db}"

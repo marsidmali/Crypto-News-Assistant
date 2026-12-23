@@ -27,22 +27,36 @@ jobs:
         run: bash scripts/annotate.sh "News feeds" feeds.txt
 
   ai:
-    if: vars.LLM_MODEL != ''
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     env:
-      LLM_MODEL: ${{ vars.LLM_MODEL }}
+      LLM_MODEL: ${{ vars.LLM_MODEL || 'ollama:granite4.1:3b' }}
       OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
       OLLAMA_API_KEY: ${{ secrets.OLLAMA_API_KEY }}
-      MAX_ANALYSES_PER_RUN: 5
+      GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+      MAX_ANALYSES_PER_RUN: 6
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - run: uv sync --locked --no-dev
-      - run: uv run --no-sync crypto-news ingest 2>&1 | tee ingest.txt
+      - name: Start the free model
+        if: vars.LLM_MODEL == ''
+        run: bash scripts/start_ollama.sh "$LLM_MODEL"
+
+      - name: Collect and analyse six articles
+        run: |
+          { time uv run --no-sync crypto-news ingest; } 2>&1 | tee ingest.txt
+          sqlite3 data/news.db "SELECT '- ' || sentiment || ' ' || coins || ' ' || title || ' => ' || summary
+            FROM articles WHERE summary IS NOT NULL" | tee analyses.txt
       - if: always()
-        run: bash scripts/annotate.sh "Collected and analysed" ingest.txt
-      - run: uv run --no-sync crypto-news ask "What are the biggest crypto stories today?" 2>&1 | tee answer.txt
+        run: |
+          bash scripts/annotate.sh "Collected and analysed" ingest.txt
+          bash scripts/annotate.sh "Analyses" analyses.txt
+
+      - name: Ask a question
+        run: |
+          { time uv run --no-sync crypto-news ask "What are the biggest crypto stories today?"; } 2>&1 |
+            tee answer.txt
       - if: always()
         run: bash scripts/annotate.sh "Answer" answer.txt
