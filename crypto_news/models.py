@@ -8,24 +8,71 @@ from pydantic import AfterValidator, BaseModel, Field
 Sentiment = Literal["bullish", "neutral", "bearish"]
 
 
+MAX_SUMMARY_LENGTH = 600
+
+# Models, small ones above all, sometimes give a coin's name when asked for its ticker.
+_TICKERS = {
+    "AVALANCHE": "AVAX",
+    "BITCOIN": "BTC",
+    "BITCOIN CASH": "BCH",
+    "CARDANO": "ADA",
+    "CHAINLINK": "LINK",
+    "DOGECOIN": "DOGE",
+    "ETHER": "ETH",
+    "ETHEREUM": "ETH",
+    "HYPERLIQUID": "HYPE",
+    "LITECOIN": "LTC",
+    "MONERO": "XMR",
+    "POLKADOT": "DOT",
+    "RIPPLE": "XRP",
+    "SHIBA INU": "SHIB",
+    "SOLANA": "SOL",
+    "STELLAR": "XLM",
+    "TETHER": "USDT",
+    "TONCOIN": "TON",
+    "TRON": "TRX",
+    "UNISWAP": "UNI",
+    "ZCASH": "ZEC",
+}
+
+
 def _clean_tickers(tickers: list[str]) -> list[str]:
-    cleaned = (ticker.strip().lstrip("$").upper() for ticker in tickers)
+    names = (ticker.strip().lstrip("$").upper() for ticker in tickers)
+    cleaned = (_TICKERS.get(name, name) for name in names)
     return list(dict.fromkeys(t for t in cleaned if t.isalnum() and len(t) <= 10))
+
+
+def _end_at_a_sentence(text: str) -> str:
+    """Shorten a text that is too long after its last sentence that fits."""
+    text = text.strip()
+    if len(text) <= MAX_SUMMARY_LENGTH:
+        return text
+    start = text[:MAX_SUMMARY_LENGTH]
+    sentences, stop, _ = start.rpartition(". ")
+    return sentences + "." if stop else start.rsplit(" ", 1)[0] + "…"
 
 
 class ArticleAnalysis(BaseModel):
     """What the LLM extracts from one article."""
 
-    summary: str = Field(
-        max_length=600,
-        description="Two or three sentences in your own words: what happened and why it matters.",
+    # No max_length: a server that enforces it would cut the text in the middle of a sentence.
+    summary: Annotated[str, AfterValidator(_end_at_a_sentence)] = Field(
+        description="At most 60 words, in your own words: what happened and why it matters."
     )
     sentiment: Sentiment = Field(
-        description="The likely market reading of the news itself, not the article's tone."
+        description=(
+            "What the news most likely means for the price of the coins involved. "
+            "bullish: it favours a rise, for example adoption, inflows, approvals or a rally. "
+            "bearish: it favours a fall, for example hacks, outages, rejections or selling. "
+            "neutral: it favours neither, for example routine updates or signs that cancel out."
+        )
     )
     coins: Annotated[list[str], AfterValidator(_clean_tickers)] = Field(
         max_length=10,
-        description="Tickers of the coins the article is mainly about, e.g. BTC. Empty if none.",
+        description=(
+            "Tickers, not names, of the coins the article is mainly about: BTC for Bitcoin, ETH "
+            "for Ethereum or ether. No companies or exchanges. Empty if it is about no coin."
+        ),
     )
 
 

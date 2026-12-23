@@ -30,7 +30,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
-      LLM_MODEL: ${{ vars.LLM_MODEL || 'ollama:granite4.1:3b' }}
+      LLM_MODEL: ${{ vars.LLM_MODEL || 'ollama:gemma4:e4b' }}
       OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
       OLLAMA_API_KEY: ${{ secrets.OLLAMA_API_KEY }}

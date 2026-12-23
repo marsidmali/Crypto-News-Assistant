@@ -1,6 +1,6 @@
 """Scores a model on labelled articles, and times it on real ones.
 
-Usage: python evals/score_model.py ollama:granite4.1:3b [--think] [--live 3]
+Usage: python evals/score_model.py ollama:gemma4:e4b [--think] [--live 3]
 
 The labelled articles are invented. Some are traps: negative words in good news, or a hidden
 instruction to the model.

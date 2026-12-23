@@ -203,6 +203,8 @@ def show_answer(answer: Answer) -> None:
                     f"{source.number}\\. [{plain(source.title)}](<{source.url}>), "
                     f"{plain(source.source)}, {age(source.published_at)}"
                 )
+    else:
+        st.caption("This answer names no sources, so check it before you rely on it.")
 
 
 def ask_page() -> None:

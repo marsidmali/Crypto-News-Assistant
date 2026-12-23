@@ -57,6 +57,21 @@ def test_citations_of_articles_that_were_never_found_are_removed(
     assert [s.number for s in answer.sources] == [1]
 
 
+def test_an_answer_without_citations_is_sent_back_once(
+    store: Store, make_article: MakeArticle
+) -> None:
+    store.add([make_article("a", "Bitcoin rallies")])
+    engine = SearchEngine(store, None)
+
+    model = scripted(searches("bitcoin"), says("It went up."), says("It went up [1]."))
+    answer = asyncio.run(ask("What happened?", engine, model, Conversation()))
+    assert answer.text == "It went up [1]."
+
+    model = scripted(searches("bitcoin"), says("Unclear."), says("The news does not say."))
+    answer = asyncio.run(ask("What will happen?", engine, model, Conversation()))
+    assert (answer.text, answer.sources) == ("The news does not say.", [])
+
+
 def test_links_and_images_written_by_the_model_are_removed(
     store: Store, make_article: MakeArticle
 ) -> None:

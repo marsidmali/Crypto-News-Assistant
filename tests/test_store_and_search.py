@@ -140,3 +140,16 @@ def test_search_falls_back_to_keywords_when_the_model_cannot_load(
     store.add([make_article("a", "Bitcoin rallies")])
     embed_all(store)
     assert [a.id for a in SearchEngine(store, BrokenEmbedder()).search("bitcoin")] == ["a"]
+
+
+def test_coin_names_become_tickers() -> None:
+    names = ["Bitcoin", "$btc", "Ether", "Shiba Inu", "PEPE", "not a coin", "ETHEREUM"]
+    assert analysis(coins=names).coins == ["BTC", "ETH", "SHIB", "PEPE"]
+
+
+def test_a_long_summary_ends_after_a_whole_sentence() -> None:
+    assert analysis(summary=" Short. ").summary == "Short."
+    sentences = analysis(summary="Bitcoin rose 2.4 percent today. " * 40).summary
+    assert len(sentences) <= 600
+    assert sentences.endswith("percent today.")
+    assert analysis(summary="word " * 200).summary.endswith("word…")

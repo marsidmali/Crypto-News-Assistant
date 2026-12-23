@@ -21,7 +21,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
-      LLM_MODEL: ${{ vars.LLM_MODEL || 'ollama:granite4.1:3b' }}
+      LLM_MODEL: ${{ vars.LLM_MODEL || 'ollama:gemma4:e4b' }}
       DATABASE_PATH: data/news.db
       FASTEMBED_CACHE_PATH: .cache/fastembed
     steps:

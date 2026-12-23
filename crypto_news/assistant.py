@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 from threading import Lock
 
 from pydantic import BaseModel
-from pydantic_ai import Agent, RunContext
+from pydantic_ai import Agent, ModelRetry, RunContext
 from pydantic_ai.exceptions import AgentRunError, UserError
 from pydantic_ai.messages import ModelMessage
 from pydantic_ai.usage import UsageLimits
@@ -142,6 +142,18 @@ def latest_news(
     since = datetime.now(UTC) - timedelta(hours=min(max(hours, 1), 24 * 365))
     articles = ctx.deps.engine.store.articles(since=since, coin=coin, sentiment=sentiment, limit=15)
     return _findings(ctx, articles)
+
+
+@_assistant.output_validator
+def _require_citations(ctx: RunContext[_Research], text: str) -> str:
+    """Send an answer without citations back once. Accept it then: it may rightly have none."""
+    articles = ctx.deps.conversation.articles
+    if ctx.retry == 0 and articles and not _build_answer(text, articles).sources:
+        raise ModelRetry(
+            "Your answer cites no articles. Write it again, with the article's number in square "
+            "brackets after each claim, like [3]. If no article answers the question, say so."
+        )
+    return text
 
 
 def _build_answer(text: str, articles: list[Article]) -> Answer:
