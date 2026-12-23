@@ -33,3 +33,12 @@ ENV/
 .vscode/
 *.swp
 *.swo
+
+# Local settings, secrets and data
+.env
+.streamlit/secrets.toml
+data/
+.venv/
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/

@@ -1,0 +1,30 @@
+# Runs everything on one machine: a laptop, or a cloud server such as AWS Lightsail or EC2.
+x-app: &app
+  build: .
+  image: crypto-news
+  restart: unless-stopped
+  env_file:
+    - path: .env
+      required: false
+  volumes:
+    - news:/data
+
+services:
+  collector:
+    <<: *app
+    command: crypto-news ingest --every 60
+
+  ui:
+    <<: *app
+    ports:
+      - "8501:8501"
+
+  api:
+    <<: *app
+    command: uvicorn crypto_news.api:app --host 0.0.0.0 --port 8000
+    # Only reachable from this machine. It has no login, so think before opening it up.
+    ports:
+      - "127.0.0.1:8000:8000"
+
+volumes:
+  news:

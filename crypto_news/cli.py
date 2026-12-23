@@ -1,0 +1,92 @@
+"""Command line: collect the news, ask a question about it, or test the news sources."""
+
+import argparse
+import asyncio
+import io
+import logging
+import sys
+
+from crypto_news.assistant import AssistantError, Conversation
+from crypto_news.config import Settings, bootstrap
+from crypto_news.feeds import fetch_all
+from crypto_news.models import FeedStatus
+from crypto_news.pipeline import NoNewsSourceError, ingest
+from crypto_news.service import NewsService
+
+logger = logging.getLogger(__name__)
+
+
+def _print_feeds(statuses: list[FeedStatus]) -> None:
+    for status in statuses:
+        print(f"  {status.source:<18} {status.error or f'{status.articles} articles'}")
+
+
+def _check_feeds() -> bool:
+    statuses, _ = asyncio.run(fetch_all())
+    _print_feeds(statuses)
+    return not any(status.error for status in statuses)
+
+
+def _ask(settings: Settings, question: str) -> bool:
+    try:
+        answer = asyncio.run(NewsService(settings).ask(question, Conversation()))
+    except AssistantError as error:
+        logger.error("%s", error)
+        return False
+    print(answer.text)
+    for source in answer.sources:
+        print(f"[{source.number}] {source.source}: {source.title} <{source.url}>")
+    return True
+
+
+async def _ingest_once(settings: Settings) -> bool:
+    try:
+        report = await ingest(settings)
+    except NoNewsSourceError as error:
+        logger.error("%s", error)
+        return False
+    print(f"{report.new_articles} new articles, {report.analysed} analysed")
+    _print_feeds(report.feeds)
+    if report.analysis_error:
+        logger.error("Analysis stopped early: %s", report.analysis_error)
+    return True
+
+
+async def _ingest_forever(settings: Settings, minutes: int) -> None:
+    while True:
+        try:
+            await _ingest_once(settings)
+        except Exception:
+            logger.exception("The run failed. Trying again in %d minutes", minutes)
+        await asyncio.sleep(minutes * 60)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(prog="crypto-news")
+    commands = parser.add_subparsers(dest="command", required=True)
+    ingest_parser = commands.add_parser("ingest", help="collect and analyse the latest news")
+    ingest_parser.add_argument(
+        "--every", type=int, metavar="MINUTES", help="keep running and repeat at this interval"
+    )
+    ask_parser = commands.add_parser("ask", help="answer a question from the collected news")
+    ask_parser.add_argument("question")
+    commands.add_parser("check-feeds", help="show which news sources can be read from here")
+    arguments = parser.parse_args()
+    if arguments.command == "ingest" and arguments.every is not None and arguments.every < 1:
+        parser.error("--every must be at least 1")
+
+    if isinstance(sys.stdout, io.TextIOWrapper):
+        # Windows cannot print every character that news and models use when output is redirected.
+        sys.stdout.reconfigure(errors="replace")
+    settings = bootstrap()
+    if arguments.command == "check-feeds":
+        succeeded = _check_feeds()
+    elif arguments.command == "ask":
+        succeeded = _ask(settings, arguments.question)
+    elif arguments.every:
+        asyncio.run(_ingest_forever(settings, arguments.every))
+        return
+    else:
+        succeeded = asyncio.run(_ingest_once(settings))
+    if not succeeded:
+        raise SystemExit(1)

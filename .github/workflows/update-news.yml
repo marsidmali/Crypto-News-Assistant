@@ -1,0 +1,46 @@
+# Collects and analyses the news every hour, then publishes the database to the `data` branch.
+# The web app downloads it from there.
+name: Update news
+
+on:
+  schedule:
+    # Not on the hour, when GitHub's scheduler is busiest and delays or drops runs.
+    - cron: "17 * * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: update-news
+
+permissions:
+  contents: write
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      DATABASE_PATH: data/news.db
+      FASTEMBED_CACHE_PATH: .cache/fastembed
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .cache/fastembed
+          key: fastembed-${{ hashFiles('crypto_news/search.py') }}
+
+      - name: Restore the previous database
+        run: bash scripts/restore_snapshot.sh
+
+      - name: Collect and analyse
+        run: uv run --locked --no-dev crypto-news ingest
+        env:
+          LLM_MODEL: ${{ vars.LLM_MODEL }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          OLLAMA_API_KEY: ${{ secrets.OLLAMA_API_KEY }}
+
+      - name: Publish the database
+        run: bash scripts/publish_snapshot.sh
