@@ -11,7 +11,7 @@ judge its sentiment, and answers your questions with links to the articles it us
 - **Ask page**: a chat assistant that looks up the collected news and cites it.
 - **JSON API**: the same data and assistant for other programs.
 
-It can run entirely for free, with a small Ollama model on GitHub's machines and Groq's free plan. It
+It can run entirely for free, on Groq's free plan or with a small Ollama model on GitHub's machines. It
 also works with OpenAI, Anthropic and Ollama's cloud.
 Without any model it still collects, lists and searches news.
 
@@ -66,23 +66,22 @@ installing fails with a certificate error, set `UV_SYSTEM_CERTS=1`.
 
 ## Put it online for free
 
-**1. Start the scheduled job.** Open *Actions → Update news → Run workflow*. It creates the `data`
-branch, and from then on it runs every three hours. No key is needed: a small Ollama model runs on
-GitHub's machine, which is free for public repositories.
+**1. Start the scheduled job.** Create a free key at [Groq](https://console.groq.com/keys). In the
+GitHub repository, open *Settings → Secrets and variables → Actions* and add it as a **secret** named
+`GROQ_API_KEY`. Then open *Actions → Update news → Run workflow*. This creates the `data` branch, and
+from then on it runs every three hours.
 
-For better summaries, use a larger hosted model. Under *Settings → Secrets and variables → Actions*,
-add a **variable** `LLM_MODEL`, for example `openai:gpt-6-luna`, and a **secret** with the matching
-key, for example `OPENAI_API_KEY`.
+Without a key, a small Ollama model runs on GitHub's machine instead. To use any other model, add a
+**variable** `LLM_MODEL`, for example `openai:gpt-6-luna`, and a **secret** with its key.
 
-**2. Publish the web app.** Create a free key at [Groq](https://console.groq.com/keys), which answers
-the questions on the Ask page. Then sign in to
+**2. Publish the web app.** Sign in to
 [Streamlit Community Cloud](https://share.streamlit.io) with GitHub, choose *Create app*, and select
 this repository, the `main` branch and `streamlit_app.py`. Under *Advanced settings → Secrets*, paste:
 
 ```toml
 SNAPSHOT_URL = "https://raw.githubusercontent.com/marsidmali/Crypto-News-Assistant/data/news.db"
 LLM_MODEL = "groq:openai/gpt-oss-120b"
-GROQ_API_KEY = "your key"
+GROQ_API_KEY = "your Groq key"
 QUESTIONS_PER_DAY = "30"
 ```
 
@@ -90,12 +89,12 @@ You get a public `https://….streamlit.app` address.
 
 Good to know:
 
-- **Limits**: Groq's free plan has a [daily limit](https://console.groq.com/docs/rate-limits), enough for
-  a few dozen questions. If you use a paid model instead, anyone with the address can spend your
-  money: the app stops at `QUESTIONS_PER_DAY`, but that count restarts with the app, so also set a
-  spending limit at the provider.
-- **Speed**: the free model needs time for each article, so a run stops analysing after
-  `MAX_ANALYSIS_MINUTES`. The remaining articles show the publisher's excerpt until a later run.
+- **Limits**: Groq's free plan allows [100 requests a day for each model](https://console.groq.com/docs/rate-limits).
+  The job uses one model for about 96 articles a day, and the Ask page uses another for about 30
+  questions. Articles beyond that show the publisher's excerpt.
+- **Cost**: if you use a paid model, anyone with the address can spend your money. The app stops at
+  `QUESTIONS_PER_DAY`, but that count restarts with the app, so also set a spending limit at the
+  provider.
 - **Sleep**: Streamlit puts an app to sleep after 12 hours without visitors. The next visitor wakes it.
 - **Pauses**: GitHub turns off scheduled jobs in public repositories after 60 days without activity,
   and may delay them when busy. You can turn the job on again on the *Actions* page.

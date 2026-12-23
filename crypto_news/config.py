@@ -24,6 +24,7 @@ class Settings(BaseSettings):
     llm_model: str | None = None
     max_analyses_per_run: int = Field(default=40, ge=0)
     max_analysis_minutes: float = Field(default=15, gt=0)
+    max_analyses_per_minute: float | None = Field(default=None, gt=0)
     questions_per_session: int = Field(default=10, ge=1)
     questions_per_day: int = Field(default=200, ge=1)
 

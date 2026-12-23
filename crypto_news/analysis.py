@@ -32,15 +32,16 @@ async def analyse(
         f"<article>\nSource: {article.source}\nTitle: {article.title}\n\n"
         f"{(article.body or article.excerpt)[:MAX_BODY_LENGTH]}\n</article>"
     )
-    if model.system == "ollama" and model.profile.get("supports_json_schema_output"):
-        # A local Ollama server can force the reply into our schema. Small models need that.
-        # Its cloud cannot, so there the model returns the result through a tool call.
+    if model.system in ("groq", "ollama") and model.profile.get("supports_json_schema_output"):
+        # Groq and a local Ollama server can force the reply into our schema, which small models
+        # need. Ollama's cloud cannot, so there the model returns the result through a tool call.
         effort: Literal["none", "low", "medium"] = "medium" if think else "none"
         if "gpt-oss" in model.model_name and not think:
             effort = "low"  # It cannot turn thinking off.
         settings = OpenAIChatModelSettings(
-            openai_reasoning_effort=effort,
-            max_tokens=4000 if think else 1500,
+            openai_reasoning_effort=effort,  # Ollama
+            thinking="medium" if think else False,  # Groq
+            max_tokens=4000 if think else 1000,
         )
         native = await _analyst.run(
             prompt, model=model, output_type=NativeOutput(ArticleAnalysis), model_settings=settings

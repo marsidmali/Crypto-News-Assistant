@@ -1,4 +1,5 @@
 import asyncio
+import time
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
@@ -103,6 +104,17 @@ def test_analysis_keeps_what_is_done_when_its_time_is_up(
     fetch = fetching(*(make_article(f"a{i}") for i in range(PARALLEL_ANALYSES + 1)))
     report = asyncio.run(ingest(config, fetch=fetch, analyse=slow, embedder=TopicEmbedder()))
     assert (report.analysed, report.analysis_error) == (PARALLEL_ANALYSES, None)
+
+
+def test_analysis_keeps_to_the_rate_the_provider_allows(
+    tmp_path: Path, make_article: MakeArticle
+) -> None:
+    config = settings(tmp_path, max_analyses_per_minute=PARALLEL_ANALYSES * 60 / 0.3)
+    fetch = fetching(*(make_article(f"a{i}") for i in range(PARALLEL_ANALYSES * 2)))
+    start = time.monotonic()
+    report = asyncio.run(ingest(config, fetch=fetch, analyse=Analyst(), embedder=TopicEmbedder()))
+    assert report.analysed == PARALLEL_ANALYSES * 2
+    assert time.monotonic() - start >= 0.28
 
 
 def test_without_a_model_the_news_is_still_collected(

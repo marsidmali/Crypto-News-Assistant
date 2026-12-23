@@ -8,7 +8,7 @@ from threading import Lock
 
 from pydantic import BaseModel
 from pydantic_ai import Agent, ModelRetry, RunContext
-from pydantic_ai.exceptions import AgentRunError, UserError
+from pydantic_ai.exceptions import AgentRunError, ModelHTTPError, UserError
 from pydantic_ai.messages import ModelMessage
 from pydantic_ai.usage import UsageLimits
 
@@ -140,7 +140,7 @@ def latest_news(
         hours: Only return articles published in this many hours.
     """
     since = datetime.now(UTC) - timedelta(hours=min(max(hours, 1), 24 * 365))
-    articles = ctx.deps.engine.store.articles(since=since, coin=coin, sentiment=sentiment, limit=15)
+    articles = ctx.deps.engine.store.articles(since=since, coin=coin, sentiment=sentiment, limit=10)
     return _findings(ctx, articles)
 
 
@@ -200,6 +200,11 @@ async def ask(
         )
     except (AgentRunError, UserError) as error:
         logger.exception("The language model could not answer")
+        if isinstance(error, ModelHTTPError) and error.status_code == 429:
+            raise AssistantError(
+                "The language model's usage limit is reached. Try again in a few minutes. If that "
+                "does not help, the limit for today is used up."
+            ) from error
         raise AssistantError("The language model is unavailable right now. Try again.") from error
     conversation.messages = result.all_messages()
     return _build_answer(result.output, conversation.articles)

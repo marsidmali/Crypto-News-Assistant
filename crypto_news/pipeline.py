@@ -27,15 +27,19 @@ class NoNewsSourceError(RuntimeError):
 
 
 async def _analyse_new(
-    store: Store, articles: list[FetchedArticle], model: str, minutes: float, analyse: Analyse
+    store: Store, articles: list[FetchedArticle], settings: Settings, model: str, analyse: Analyse
 ) -> tuple[int, str | None]:
     """Analyse articles until all are done or the time is up. Later runs catch up on the rest.
 
     Returns how many succeeded, and what went wrong if it had to give up.
     """
     done = 0
-    deadline = time.monotonic() + minutes * 60
+    started = time.monotonic()
+    deadline = started + settings.max_analysis_minutes * 60
     for start in range(0, len(articles), PARALLEL_ANALYSES):
+        if settings.max_analyses_per_minute:
+            due = started + start * 60 / settings.max_analyses_per_minute
+            await asyncio.sleep(max(0, due - time.monotonic()))
         if time.monotonic() >= deadline:
             logger.info("Out of time with %d articles left to analyse", len(articles) - start)
             break
@@ -98,8 +102,8 @@ async def ingest(
         analysed, analysis_error = await _analyse_new(
             store,
             waiting[: settings.max_analyses_per_run],
+            settings,
             settings.llm_model,
-            settings.max_analysis_minutes,
             analyse,
         )
     if settings.embeddings_enabled:

@@ -123,6 +123,14 @@ def test_provider_errors_are_not_shown_to_the_user(store: Store) -> None:
     assert "secret" not in str(caught.value)
 
 
+def test_a_used_up_limit_is_explained(store: Store) -> None:
+    def respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        raise ModelHTTPError(429, "m", None)
+
+    with pytest.raises(AssistantError, match="limit"):
+        asyncio.run(ask("Hi", SearchEngine(store, None), FunctionModel(respond), Conversation()))
+
+
 @pytest.mark.parametrize("question", ["", "   ", "x" * 501])
 def test_unusable_questions_never_reach_the_model(store: Store, question: str) -> None:
     with pytest.raises(AssistantError, match="up to 500"):
