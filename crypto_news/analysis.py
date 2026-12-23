@@ -1,7 +1,10 @@
 """Turns one article into a summary, a sentiment and the coins it is about."""
 
+from typing import Literal
+
 from pydantic_ai import Agent, NativeOutput
 from pydantic_ai.models import Model, infer_model
+from pydantic_ai.models.openai import OpenAIChatModelSettings
 
 from crypto_news.models import ArticleAnalysis, FetchedArticle
 
@@ -20,7 +23,10 @@ _analyst = Agent(
 )
 
 
-async def analyse(article: FetchedArticle, model: Model | str) -> ArticleAnalysis:
+async def analyse(
+    article: FetchedArticle, model: Model | str, *, think: bool = False
+) -> ArticleAnalysis:
+    """Analyse an article. `think` lets a local Ollama model reason first, which is slow."""
     model = infer_model(model)
     prompt = (
         f"<article>\nSource: {article.source}\nTitle: {article.title}\n\n"
@@ -29,7 +35,16 @@ async def analyse(article: FetchedArticle, model: Model | str) -> ArticleAnalysi
     if model.system == "ollama" and model.profile.get("supports_json_schema_output"):
         # A local Ollama server can force the reply into our schema. Small models need that.
         # Its cloud cannot, so there the model returns the result through a tool call.
-        native = await _analyst.run(prompt, model=model, output_type=NativeOutput(ArticleAnalysis))
+        effort: Literal["none", "low", "medium"] = "medium" if think else "none"
+        if "gpt-oss" in model.model_name and not think:
+            effort = "low"  # It cannot turn thinking off.
+        settings = OpenAIChatModelSettings(
+            openai_reasoning_effort=effort,
+            max_tokens=4000 if think else 1500,
+        )
+        native = await _analyst.run(
+            prompt, model=model, output_type=NativeOutput(ArticleAnalysis), model_settings=settings
+        )
         return native.output
     result = await _analyst.run(prompt, model=model)
     return result.output

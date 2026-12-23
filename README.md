@@ -123,6 +123,9 @@ The tests need no network and no API key. What they cannot cover, the *Live chec
 every push to a branch it reads all the real feeds, and has a real model analyse six articles and answer
 a question.
 
+The *Compare models* workflow scores the free models on the labelled articles in `evals/`, and shows how
+many real articles each one can analyse in the 15 minutes a run allows.
+
 ## Disclaimer
 
 The summaries and answers are written by a language model and can be wrong. This is a research tool,

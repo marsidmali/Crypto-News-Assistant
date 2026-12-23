@@ -1,11 +1,15 @@
 import asyncio
+import json
 
+import httpx2
 import pytest
 from conftest import MakeArticle
 from pydantic_ai.exceptions import ModelHTTPError
 from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart, ToolCallPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
+from pydantic_ai.models.ollama import OllamaModel
 from pydantic_ai.models.test import TestModel
+from pydantic_ai.providers.ollama import OllamaProvider
 
 from crypto_news.analysis import analyse
 from crypto_news.assistant import AssistantError, Conversation, ask
@@ -118,3 +122,45 @@ def test_analysis_asks_again_after_an_invalid_result(make_article: MakeArticle) 
 
     result = asyncio.run(analyse(make_article("a", body="Full story"), FunctionModel(respond)))
     assert (result.sentiment, result.coins) == ("bullish", ["BTC"])
+
+
+@pytest.mark.parametrize(
+    ("address", "name", "think", "enforced", "effort"),
+    [
+        ("http://localhost:11434/v1", "granite4.1:3b", False, True, "none"),
+        ("http://localhost:11434/v1", "qwen3.5:9b", True, True, "medium"),
+        ("http://localhost:11434/v1", "gpt-oss:20b", False, True, "low"),
+        ("https://ollama.com/v1", "gpt-oss:120b", False, False, None),
+    ],
+)
+def test_only_a_local_ollama_server_is_told_to_enforce_the_format(
+    monkeypatch: pytest.MonkeyPatch,
+    make_article: MakeArticle,
+    address: str,
+    name: str,
+    think: bool,
+    enforced: bool,
+    effort: str | None,
+) -> None:
+    monkeypatch.setattr("pydantic_ai.models.ALLOW_MODEL_REQUESTS", True)
+    sent = {}
+
+    def respond(request: httpx2.Request) -> httpx2.Response:
+        sent.update(json.loads(request.content))
+        result = json.dumps({"summary": "Up.", "sentiment": "bullish", "coins": ["BTC"]})
+        message: dict[str, object] = {"role": "assistant", "content": result}
+        if sent.get("tools"):
+            call = {"name": sent["tools"][0]["function"]["name"], "arguments": result}
+            message["tool_calls"] = [{"id": "1", "type": "function", "function": call}]
+        choice = {"index": 0, "finish_reason": "stop", "message": message}
+        body = {"id": "1", "object": "chat.completion", "created": 1, "model": name}
+        return httpx2.Response(200, json={**body, "choices": [choice]})
+
+    client = httpx2.AsyncClient(transport=httpx2.MockTransport(respond))
+    provider = OllamaProvider(base_url=address, api_key="key", http_client=client)
+    article = make_article("a", body="Full story")
+    result = asyncio.run(analyse(article, OllamaModel(name, provider=provider), think=think))
+
+    assert result.coins == ["BTC"]
+    assert ("response_format" in sent, "tools" in sent) == (enforced, not enforced)
+    assert sent.get("reasoning_effort") == effort
