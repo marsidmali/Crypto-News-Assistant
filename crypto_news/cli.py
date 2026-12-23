@@ -5,6 +5,7 @@ import asyncio
 import io
 import logging
 import sys
+from datetime import UTC, datetime, timedelta
 
 from crypto_news.assistant import AssistantError, Conversation
 from crypto_news.config import Settings, bootstrap
@@ -22,8 +23,10 @@ def _print_feeds(statuses: list[FeedStatus]) -> None:
 
 
 def _check_feeds() -> bool:
-    statuses, _ = asyncio.run(fetch_all())
+    statuses, articles = asyncio.run(fetch_all())
     _print_feeds(statuses)
+    yesterday = datetime.now(UTC) - timedelta(days=1)
+    print(f"{sum(a.published_at > yesterday for a in articles)} published in the last 24 hours")
     return not any(status.error for status in statuses)
 
 
