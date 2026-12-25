@@ -280,6 +280,7 @@ def test_the_assistant_answers_on_the_page_and_keeps_the_conversation(web: None)
     page.chat_input[0].set_value("What happened?").run()
     assert not page.exception
     assert [m.name for m in page.chat_message] == ["user", "assistant"]
+    assert "Live prices from Binance." in [caption.value for caption in page.caption]
     page.chat_input[0].set_value("And then?").run()
     assert len(page.chat_message) == 4
     page.chat_input[0].set_value("One more?").run()

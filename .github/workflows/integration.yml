@@ -12,7 +12,7 @@ permissions:
 jobs:
   pipeline:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     services:
       postgres:
         image: pgvector/pgvector:pg17
@@ -63,3 +63,33 @@ jobs:
           print(logos, 'of', len(top), 'have a logo')
           assert logos > 30
           assert len(market.coins()) > 200 and len(top) == TOP_COINS and all(len(q.day) > 40 for q in top)"
+      - name: The assistant knows live prices and remembers the conversation
+        run: |
+          uv run --no-sync python -c "
+          import asyncio, json
+          from crypto_news.config import bootstrap
+          from crypto_news.service import NewsService
+          from crypto_news.store import Store
+
+          QUESTIONS = (
+              'What is the price of Bitcoin right now?',
+              'How much did it change over the last 7 days, and what does the news say about it?',
+          )
+
+          async def talk(service):
+              id, answers = None, []
+              for question in QUESTIONS:
+                  id, answer = await service.ask(question, id)
+                  answers.append(answer.text)
+              return id, answers
+
+          settings = bootstrap()
+          with Store(settings.database_url) as store:
+              id, answers = asyncio.run(talk(NewsService(settings, store)))
+              messages = json.loads(store.conversation(id).messages)
+          calls = [(p['tool_name'], str(p['args'])) for m in messages for p in m['parts'] if p['part_kind'] == 'tool-call']
+          for title, text in [*zip(QUESTIONS, answers), ('Tools', str(calls))]:
+              print('::notice title=' + title.replace(',', '') + '::' + text.replace('%', '%25').replace('\n', '%0A'))
+          prices = [args for name, args in calls if name == 'coin_price' and 'BTC' in args]
+          assert '\$' in answers[0] and '%' in answers[1]
+          assert len(prices) > 1 and any('week' in args for args in prices)"

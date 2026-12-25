@@ -3,7 +3,6 @@
 import re
 from collections.abc import Collection, Sequence
 from datetime import UTC, datetime
-from decimal import Decimal
 from html import escape
 from importlib.resources import as_file, files
 from urllib.parse import quote as percent_encode
@@ -21,7 +20,7 @@ from crypto_news.api import ChatAnswer
 from crypto_news.assistant import MAX_QUESTION_LENGTH, Answer
 from crypto_news.client import ApiClient, ApiError
 from crypto_news.config import bootstrap
-from crypto_news.market import History, Period, Quote
+from crypto_news.market import History, Period, Quote, format_price, format_volume
 from crypto_news.models import Briefing, RunReport, Sentiment, Story
 from crypto_news.store import DaySentiment, Overview
 
@@ -47,7 +46,7 @@ MAX_LISTED = 200
 CHAT_HEIGHT = 420
 EXAMPLES = (
     "What were the biggest stories today?",
-    "What is the latest on Bitcoin ETFs?",
+    "Why did Bitcoin's price move today?",
     "Were there any hacks or exploits this week?",
 )
 
@@ -99,19 +98,6 @@ def logo(request: Request) -> Response:
         return Response(status_code=404)
     headers = {name: found.headers[name] for name in ("content-type", "cache-control")}
     return Response(found.content, headers=headers)
-
-
-def format_price(price: float) -> str:
-    if price >= 1000:
-        return f"${price:,.0f}"
-    return f"${price:.2f}" if price >= 1 else f"${Decimal(f'{price:.4g}'):f}"
-
-
-def format_volume(dollars: float) -> str:
-    for size, name in ((1e9, "billion"), (1e6, "million")):
-        if dollars >= size:
-            return f"${dollars / size:,.1f} {name}"
-    return f"${dollars:,.0f}"
 
 
 def sparkline(values: Sequence[float], color: str) -> str:
@@ -443,7 +429,9 @@ def show_answer(answer: Answer) -> None:
                     f"{source.number}\\. [{plain(source.title)}](<{source.url}>), "
                     f"{plain(source.source)}, {age(source.published_at)}"
                 )
-    else:
+    if answer.uses_prices:
+        st.caption("Live prices from Binance.")
+    elif not answer.sources:
         st.caption("This answer names no sources, so check it before you rely on it.")
 
 
@@ -470,7 +458,9 @@ def show_chat(client: ApiClient, enabled: bool) -> None:
                 question = st.pills("Try one of these", EXAMPLES, disabled=not enabled)
             if question:
                 _answer(client, question, history)
-        st.caption("Answers are based on the articles and can be wrong. Not financial advice.")
+        st.caption(
+            "Answers use the articles and live prices, and can be wrong. Not financial advice."
+        )
 
 
 def _answer(client: ApiClient, question: str, history: list[tuple[str, ChatAnswer]]) -> None:

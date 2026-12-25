@@ -64,7 +64,7 @@ class NewsService:
         if not await asyncio.to_thread(self.store.take_question, settings.questions_per_day):
             raise QuestionLimitError("Today's question limit is reached. Come back tomorrow.")
 
-        answer = await ask(question, self.engine, settings.llm_model, conversation)
+        answer = await ask(question, self.engine, self.market, settings.llm_model, conversation)
         # Clients cannot choose the id of a new conversation.
         id_ = conversation_id if conversation_id and stored else uuid4()
         await asyncio.to_thread(

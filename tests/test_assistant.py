@@ -3,9 +3,15 @@ import json
 
 import httpx2
 import pytest
-from conftest import MakeArticle
+from conftest import MakeArticle, binance
 from pydantic_ai.exceptions import ModelHTTPError
-from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart, ToolCallPart
+from pydantic_ai.messages import (
+    ModelMessage,
+    ModelResponse,
+    TextPart,
+    ToolCallPart,
+    ToolReturnPart,
+)
 from pydantic_ai.models.fallback import FallbackModel
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.models.ollama import OllamaModel
@@ -15,8 +21,11 @@ from pydantic_ai.providers.ollama import OllamaProvider
 from crypto_news.analysis import analyse
 from crypto_news.assistant import AssistantError, Conversation, ask
 from crypto_news.llm import load_model
+from crypto_news.market import Market
 from crypto_news.search import SearchEngine
 from crypto_news.store import Store
+
+MARKET = Market(binance({"BTC": (48.0, 50.0), "ETH": (10.0, 9.0)}))
 
 
 def scripted(*responses: ModelResponse) -> FunctionModel:
@@ -40,9 +49,11 @@ def searches(query: str) -> ModelResponse:
 def test_the_answer_lists_the_sources_it_cites(store: Store, make_article: MakeArticle) -> None:
     store.add([make_article("a", "Bitcoin rallies"), make_article("b", "Bitcoin miners sell")])
     model = scripted(searches("bitcoin rallies"), says("It went up [1]."))
-    answer = asyncio.run(ask("What happened?", SearchEngine(store, None), model, Conversation()))
+    answer = asyncio.run(
+        ask("What happened?", SearchEngine(store, None), MARKET, model, Conversation())
+    )
 
-    assert answer.text == "It went up [1]."
+    assert (answer.text, answer.uses_prices) == ("It went up [1].", False)
     assert [(s.number, s.title, s.url) for s in answer.sources] == [
         (1, "Bitcoin rallies", "https://news.test/a")
     ]
@@ -53,7 +64,9 @@ def test_citations_of_articles_that_were_never_found_are_removed(
 ) -> None:
     store.add([make_article("a", "Bitcoin rallies")])
     model = scripted(searches("bitcoin"), says("Up [1, 9]. Down [42]. Fine [0]."))
-    answer = asyncio.run(ask("What happened?", SearchEngine(store, None), model, Conversation()))
+    answer = asyncio.run(
+        ask("What happened?", SearchEngine(store, None), MARKET, model, Conversation())
+    )
     assert "[1]" in answer.text
     assert "9" not in answer.text and "42" not in answer.text
     assert [s.number for s in answer.sources] == [1]
@@ -66,11 +79,11 @@ def test_an_answer_without_citations_is_sent_back_once(
     engine = SearchEngine(store, None)
 
     model = scripted(searches("bitcoin"), says("It went up."), says("It went up [1]."))
-    answer = asyncio.run(ask("What happened?", engine, model, Conversation()))
+    answer = asyncio.run(ask("What happened?", engine, MARKET, model, Conversation()))
     assert answer.text == "It went up [1]."
 
     model = scripted(searches("bitcoin"), says("Unclear."), says("The news does not say."))
-    answer = asyncio.run(ask("What will happen?", engine, model, Conversation()))
+    answer = asyncio.run(ask("What will happen?", engine, MARKET, model, Conversation()))
     assert (answer.text, answer.sources) == ("The news does not say.", [])
 
 
@@ -80,7 +93,9 @@ def test_links_and_images_written_by_the_model_are_removed(
     store.add([make_article("a", "Bitcoin rallies")])
     text = "Up [1](https://evil.test). !![pic](https://evil.test/p) [Claim](https://evil.test) now."
     model = scripted(searches("bitcoin"), says(text))
-    answer = asyncio.run(ask("What happened?", SearchEngine(store, None), model, Conversation()))
+    answer = asyncio.run(
+        ask("What happened?", SearchEngine(store, None), MARKET, model, Conversation())
+    )
     assert answer.text == "Up [1]. pic Claim now."
 
 
@@ -92,15 +107,48 @@ def test_citation_numbers_stay_the_same_in_a_follow_up(
     model = scripted(
         searches("bitcoin"), says("Bitcoin [1]."), searches("ethereum"), says("Both [1][2].")
     )
-    asyncio.run(ask("Bitcoin?", engine, model, conversation))
-    answer = asyncio.run(ask("And Ethereum?", engine, model, conversation))
+    asyncio.run(ask("Bitcoin?", engine, MARKET, model, conversation))
+    answer = asyncio.run(ask("And Ethereum?", engine, MARKET, model, conversation))
     assert [s.title for s in answer.sources] == ["Bitcoin rallies", "Ethereum upgrade"]
 
 
 def test_every_tool_runs(store: Store, make_article: MakeArticle) -> None:
     store.add([make_article("a", "a")])
-    answer = asyncio.run(ask("Hi", SearchEngine(store, None), TestModel(), Conversation()))
-    assert "search_news" in answer.text and "latest_news" in answer.text
+    answer = asyncio.run(ask("Hi", SearchEngine(store, None), MARKET, TestModel(), Conversation()))
+    tools = ("search_news", "latest_news", "coin_price", "market_prices")
+    assert all(tool in answer.text for tool in tools)
+
+
+def test_prices_are_live_and_need_no_citation(store: Store, make_article: MakeArticle) -> None:
+    store.add([make_article("a", "Bitcoin rallies")])
+    engine, conversation = SearchEngine(store, None), Conversation()
+    prices = [
+        ToolCallPart("coin_price", {"coin": "btc", "period": "week"}),
+        ToolCallPart("coin_price", {"coin": "NOPE"}),
+        ToolCallPart("market_prices", {}),
+    ]
+    model = scripted(
+        searches("bitcoin"),
+        says("Up [1]."),
+        ModelResponse(parts=prices),
+        says("Bitcoin is at $50.00 on Binance."),
+    )
+    asyncio.run(ask("What happened?", engine, MARKET, model, conversation))
+    answer = asyncio.run(ask("And its price?", engine, MARKET, model, conversation))
+    assert (answer.text, answer.sources) == ("Bitcoin is at $50.00 on Binance.", [])
+    assert answer.uses_prices
+
+    week, unknown, market = [
+        part.model_response_str()
+        for part in conversation.messages[-2].parts
+        if isinstance(part, ToolReturnPart)
+    ]
+    bitcoin = {"coin": "BTC", "price_now": "$50.00", "change": "+4.17%"}
+    range_ = {"lowest": "$47.00", "highest": "$50.00", "traded": "$1.4 billion"}
+    assert json.loads(week) == {**bitcoin, "period": "week", **range_}
+    assert "no live price" in unknown
+    ether = {"coin": "ETH", "price_now": "$9.00", "change": "-10.00%"}
+    assert json.loads(market) == [bitcoin, ether]
 
 
 def test_a_model_that_never_stops_searching_is_cut_off(store: Store) -> None:
@@ -112,7 +160,9 @@ def test_a_model_that_never_stops_searching_is_cut_off(store: Store) -> None:
         return searches("more")
 
     with pytest.raises(AssistantError):
-        asyncio.run(ask("Hi", SearchEngine(store, None), FunctionModel(respond), Conversation()))
+        asyncio.run(
+            ask("Hi", SearchEngine(store, None), MARKET, FunctionModel(respond), Conversation())
+        )
     assert calls <= 6
 
 
@@ -121,7 +171,9 @@ def test_provider_errors_are_not_shown_to_the_user(store: Store) -> None:
         raise ModelHTTPError(401, "m", {"error": "bad key sk-secret"})
 
     with pytest.raises(AssistantError) as caught:
-        asyncio.run(ask("Hi", SearchEngine(store, None), FunctionModel(respond), Conversation()))
+        asyncio.run(
+            ask("Hi", SearchEngine(store, None), MARKET, FunctionModel(respond), Conversation())
+        )
     assert "secret" not in str(caught.value)
 
 
@@ -132,10 +184,12 @@ def test_a_backup_model_answers_when_the_first_one_fails(
         raise ModelHTTPError(429, "m", None)
 
     broken, engine = FunctionModel(fail), SearchEngine(store, None)
-    answer = asyncio.run(ask("Hi", engine, FallbackModel(broken, TestModel()), Conversation()))
+    answer = asyncio.run(
+        ask("Hi", engine, MARKET, FallbackModel(broken, TestModel()), Conversation())
+    )
     assert "search_news" in answer.text
     with pytest.raises(AssistantError, match="limit"):
-        asyncio.run(ask("Hi", engine, FallbackModel(broken, broken), Conversation()))
+        asyncio.run(ask("Hi", engine, MARKET, FallbackModel(broken, broken), Conversation()))
 
 
 def test_backup_models_are_listed_after_commas() -> None:
@@ -150,13 +204,15 @@ def test_a_used_up_limit_is_explained(store: Store) -> None:
         raise ModelHTTPError(429, "m", None)
 
     with pytest.raises(AssistantError, match="limit"):
-        asyncio.run(ask("Hi", SearchEngine(store, None), FunctionModel(respond), Conversation()))
+        asyncio.run(
+            ask("Hi", SearchEngine(store, None), MARKET, FunctionModel(respond), Conversation())
+        )
 
 
 @pytest.mark.parametrize("question", ["", "   ", "x" * 501])
 def test_unusable_questions_never_reach_the_model(store: Store, question: str) -> None:
     with pytest.raises(AssistantError, match="up to 500"):
-        asyncio.run(ask(question, SearchEngine(store, None), scripted(), Conversation()))
+        asyncio.run(ask(question, SearchEngine(store, None), MARKET, scripted(), Conversation()))
 
 
 def test_analysis_asks_again_after_an_invalid_result(make_article: MakeArticle) -> None:

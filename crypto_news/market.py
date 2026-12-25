@@ -5,6 +5,7 @@ import re
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
+from decimal import Decimal
 from threading import Lock
 from typing import Literal, NamedTuple
 
@@ -107,6 +108,19 @@ def _to_quote(ticker: _Ticker) -> Quote | None:
         high=ticker.highPrice,
         volume=ticker.quoteVolume,
     )
+
+
+def format_price(price: float) -> str:
+    if price >= 1000:
+        return f"${price:,.0f}"
+    return f"${price:.2f}" if price >= 1 else f"${Decimal(f'{price:.4g}'):f}"
+
+
+def format_volume(dollars: float) -> str:
+    for size, name in ((1e9, "billion"), (1e6, "million")):
+        if dollars >= size:
+            return f"${dollars / size:,.1f} {name}"
+    return f"${dollars:,.0f}"
 
 
 class Market:
