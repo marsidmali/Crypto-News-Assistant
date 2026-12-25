@@ -1,8 +1,12 @@
 # Compares free models on GitHub's own machine, where the scheduled job runs them.
-# Start it by hand. Results are annotations on the run's page.
+# Runs when this file changes, so edit the list below to try others. Results are annotations on the
+# run's page.
 name: Compare models
 
 on:
+  push:
+    paths:
+      - .github/workflows/compare-models.yml
   workflow_dispatch:
 
 permissions:
@@ -23,16 +27,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        model:
-          - granite4.1:8b
-          - gemma4:e4b
-          - gemma4:12b
-          - qwen3.5:9b
-          - gpt-oss:20b
-        think: [""]
         include:
-          - { model: "gemma4:e4b", think: --think }
-          - { model: "qwen3.5:9b", think: --think }
+          - { model: "gpt-oss:20b" }
+          - { model: "gpt-oss:20b", think: --think }
+          - { model: "qwen3.5:4b" }
+          - { model: "qwen3.5:9b-q8_0" }
+          - { model: "gemma4:12b" }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2

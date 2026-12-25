@@ -32,20 +32,22 @@ async def analyse(
         f"<article>\nSource: {article.source}\nTitle: {article.title}\n\n"
         f"{(article.body or article.excerpt)[:MAX_BODY_LENGTH]}\n</article>"
     )
-    if model.system in ("groq", "ollama") and model.profile.get("supports_json_schema_output"):
-        # Groq and a local Ollama server can force the reply into our schema, which small models
-        # need. Ollama's cloud cannot, so there the model returns the result through a tool call.
+    if model.system == "ollama" and model.profile.get("supports_json_schema_output"):
+        # A local server. It can force the reply into our schema, which small models need. Ollama's
+        # cloud cannot, so there the model returns the result through a tool call.
+        always_thinks = "gpt-oss" in model.model_name
         effort: Literal["none", "low", "medium"] = "medium" if think else "none"
-        if "gpt-oss" in model.model_name and not think:
-            effort = "low"  # It cannot turn thinking off.
-        settings = OpenAIChatModelSettings(
-            openai_reasoning_effort=effort,  # Ollama
-            thinking="medium" if think else False,  # Groq
-            max_tokens=4000 if think else 1000,
+        if always_thinks and not think:
+            effort = "low"
+        result = await _analyst.run(
+            prompt,
+            model=model,
+            # A forced format leaves gpt-oss no room to think, and its answers become useless.
+            output_type=ArticleAnalysis if always_thinks else NativeOutput(ArticleAnalysis),
+            model_settings=OpenAIChatModelSettings(
+                openai_reasoning_effort=effort,
+                max_tokens=1000 if effort == "none" else 4000,
+            ),
         )
-        native = await _analyst.run(
-            prompt, model=model, output_type=NativeOutput(ArticleAnalysis), model_settings=settings
-        )
-        return native.output
-    result = await _analyst.run(prompt, model=model)
-    return result.output
+        return result.output
+    return (await _analyst.run(prompt, model=model)).output

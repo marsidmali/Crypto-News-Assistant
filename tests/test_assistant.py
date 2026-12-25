@@ -152,11 +152,11 @@ def test_analysis_asks_again_after_an_invalid_result(make_article: MakeArticle) 
     [
         ("http://localhost:11434/v1", "granite4.1:3b", False, True, "none"),
         ("http://localhost:11434/v1", "qwen3.5:9b", True, True, "medium"),
-        ("http://localhost:11434/v1", "gpt-oss:20b", False, True, "low"),
+        ("http://localhost:11434/v1", "gpt-oss:20b", False, False, "low"),
         ("https://ollama.com/v1", "gpt-oss:120b", False, False, None),
     ],
 )
-def test_only_a_local_ollama_server_is_told_to_enforce_the_format(
+def test_ollama_is_told_to_enforce_the_format_where_that_works(
     monkeypatch: pytest.MonkeyPatch,
     make_article: MakeArticle,
     address: str,
