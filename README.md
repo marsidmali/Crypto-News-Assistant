@@ -9,8 +9,11 @@ models with [Ollama](https://ollama.com), using **Gemma 4 12B** by default.
 
 ## Features
 
-- **News feed**: AI summaries with search and filters by coin, source and sentiment.
-- **Sentiment by coin**: which coins get good or bad news in a period.
+- **Today in 30 seconds**: a short AI briefing of the morning's most important stories.
+- **News feed**: AI summaries with filters by coin, source and sentiment. An event that several sources report
+  appears once, with all of them.
+- **Search** by words and by meaning, so that "hack" also finds "attackers drain a bridge".
+- **Sentiment** by coin and over time.
 - **Ask the news**: a chat assistant that searches the articles and cites them.
 - **JSON API** with interactive documentation.
 - **Daily collection** that keeps working when a source is down.
@@ -34,9 +37,10 @@ of the app reads that file by itself, so none of them needs a model or a key to 
 | Component | Technology | Role |
 |---|---|---|
 | Collector | httpx, feedparser | Reads all feeds concurrently, every morning |
-| Analysis | Pydantic AI, Ollama | Returns a validated summary, sentiment and list of coins |
+| Analysis | Pydantic AI, Ollama | Returns a validated summary, sentiment and list of coins, and the daily briefing |
 | Storage | PostgreSQL, pgvector | Articles, embeddings, conversations and usage limits, with versioned migrations |
-| Search | Full-text and vector search | Combines both rankings in one query and favours recent news |
+| Search | Full-text and vector search | Fuses both rankings in one query, favours recent news, and drops weak matches |
+| Stories | Embeddings | Groups articles about the same event |
 | Assistant | Pydantic AI agent | Searches the news with tools and cites the articles it used |
 | API | FastAPI | Serves the news and the assistant |
 | Web app | Streamlit | Uses the API only |

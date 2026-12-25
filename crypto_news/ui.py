@@ -132,9 +132,8 @@ def show_sentiment_chart(title: str, note: str, rows: list[tuple[str, int, int]]
     left = text.transform_filter("datum.position < 0").mark_text(align="right", dx=-5, color=ink)
     st.markdown(f"##### {title}")
     st.caption(note)
-    st.altair_chart(
-        alt.layer(bars, right, left).properties(height=26 * len(rows) + 40), width="stretch"
-    )
+    chart = alt.layer(bars, right, left).properties(height=alt.Step(26))
+    st.altair_chart(chart, width="stretch", height="content")
     with st.expander("View as a table"):
         table = [{"": label, "Bullish": up, "Bearish": down} for label, up, down in rows]
         st.dataframe(table, hide_index=True)
@@ -177,9 +176,9 @@ def _news(client: ApiClient) -> None:
         st.info("The first news is being collected. Reload the page in a minute.")
         return
     st.caption(f"Updated {age(report.finished_at)}")
-    show_numbers(client.overview(hours=24), client.stories(hours=24, limit=1).total, report)
     if briefing := client.briefing():
         show_briefing(briefing)
+    show_numbers(client.overview(hours=24), client.stories(hours=24, limit=1).total, report)
 
     row = st.columns([3, 1, 1, 1, 1])
     query = row[0].text_input(

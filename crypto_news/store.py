@@ -23,9 +23,11 @@ _COLUMNS: LiteralString = (
 _MIGRATION_LOCK = 7_203_115
 CONVERSATION_LIFETIME = timedelta(days=1)
 
-# Cosine similarities, measured on a day of real news. Unrelated searches stay below 0.6.
-_MIN_RELEVANCE = 0.6
-_MAX_GAP_TO_BEST = 0.1
+# Cosine similarities, measured on a day of real news. A match in meaning must stand out from the
+# typical article, because every query is somewhat similar to every article.
+_MIN_SIMILARITY = 0.53
+_MIN_ABOVE_TYPICAL = 0.11
+_MAX_BELOW_BEST = 0.08
 _SAME_STORY = 0.87
 _STORY_WINDOW = timedelta(hours=48)
 
@@ -39,28 +41,42 @@ _SEARCH: LiteralString = """
 WITH filtered AS MATERIALIZED (
     SELECT * FROM articles WHERE {conditions}
 ),
-by_keyword AS (
+by_all_words AS (
     SELECT id, row_number() OVER (ORDER BY ts_rank_cd(search, query) DESC, id) AS position
-    FROM filtered, websearch_to_tsquery('english', %(words)s) AS query
+    FROM filtered, plainto_tsquery('english', %(words)s) AS query
     WHERE search @@ query
     ORDER BY position LIMIT %(candidates)s
 ),
-neighbours AS (
+similarities AS (
     SELECT id, 1 - (embedding <=> %(vector)s::vector) AS similarity
-    FROM filtered
+    FROM articles
     WHERE embedding IS NOT NULL AND %(vector)s::text IS NOT NULL
 ),
 by_meaning AS (
     SELECT id, row_number() OVER (ORDER BY similarity DESC, id) AS position
-    FROM neighbours
+    FROM filtered JOIN similarities USING (id)
     WHERE similarity >= greatest(
-        %(min_relevance)s, (SELECT max(similarity) FROM neighbours) - %(max_gap)s
+        %(min_similarity)s,
+        (SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY similarity) FROM similarities)
+            + %(min_above_typical)s,
+        (SELECT max(similarity) FROM filtered JOIN similarities USING (id)) - %(max_below_best)s
     )
+    ORDER BY position LIMIT %(candidates)s
+),
+by_any_word AS (
+    SELECT id, row_number() OVER (ORDER BY ts_rank_cd(search, query) DESC, id) AS position
+    FROM filtered, websearch_to_tsquery('english', %(any_word)s) AS query
+    WHERE search @@ query
+        AND NOT EXISTS (SELECT 1 FROM by_all_words) AND NOT EXISTS (SELECT 1 FROM by_meaning)
     ORDER BY position LIMIT %(candidates)s
 ),
 scored AS (
     SELECT id, sum(1.0 / (%(k)s + position)) AS score
-    FROM (SELECT * FROM by_keyword UNION ALL SELECT * FROM by_meaning) AS matches
+    FROM (
+        SELECT * FROM by_all_words
+        UNION ALL SELECT * FROM by_meaning
+        UNION ALL SELECT * FROM by_any_word
+    ) AS matches
     GROUP BY id
 )
 SELECT {columns} FROM filtered JOIN scored USING (id)
@@ -259,10 +275,12 @@ class Store:
             _SEARCH.format(conditions=conditions, columns=_COLUMNS),
             {
                 **values,
-                "words": " or ".join(words),
+                "words": " ".join(words),
+                "any_word": " or ".join(words),
                 "vector": None if vector is None else _vector(vector),
-                "min_relevance": _MIN_RELEVANCE,
-                "max_gap": _MAX_GAP_TO_BEST,
+                "min_similarity": _MIN_SIMILARITY,
+                "min_above_typical": _MIN_ABOVE_TYPICAL,
+                "max_below_best": _MAX_BELOW_BEST,
                 "candidates": _CANDIDATES,
                 "k": _RRF_K - 1,  # Positions start at 1.
                 "half_life": _HALF_LIFE_DAYS,
