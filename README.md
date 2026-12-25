@@ -105,6 +105,10 @@ setting:
 1. Deploy the [`Dockerfile`](Dockerfile) twice, with `SERVICE=api` and `SERVICE=web`.
 2. Give the API `DATABASE_URL`, `LLM_MODEL`, the model's key, and an `API_KEY` of your choice.
 3. Give the web app `API_URL` and the same `API_KEY`.
+
+If the host puts idle services to sleep, a page that links to the app can call the web app's `/wake` address,
+until it answers with 200. This starts all of them.
+
 The app then keeps itself up to date from the published file. [`update-news.yml`](.github/workflows/update-news.yml)
 publishes it, and works in a fork too: set `NEWS_URL` to the fork's release. To collect on your own server
 instead, run `crypto-news ingest --every 1440`.

@@ -100,6 +100,21 @@ def logo(request: Request) -> Response:
     return Response(found.content, headers=headers)
 
 
+def wake(request: Request) -> Response:
+    """Starts the API and the database if they sleep, and loads the prices.
+
+    Other sites can call it, and repeat it if it fails.
+    """
+    try:
+        get_client().health()
+        get_client().market()
+        status = 200
+    except ApiError:
+        status = 503
+    headers = {"Access-Control-Allow-Origin": "*", "Cache-Control": "no-store"}
+    return Response(status_code=status, headers=headers)
+
+
 def sparkline(values: Sequence[float], color: str) -> str:
     """A small line chart as an image address. Streamlit removes SVG elements from HTML."""
     low, high = min(values), max(values)

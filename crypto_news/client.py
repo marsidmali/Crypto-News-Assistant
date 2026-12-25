@@ -18,6 +18,9 @@ _ARTICLES = TypeAdapter(list[Article])
 _BRIEFING = TypeAdapter(Briefing | None)
 _TREND = TypeAdapter(list[DaySentiment])
 _QUOTES = TypeAdapter(list[Quote])
+# A sleeping host needs some seconds to start.
+RETRY_DELAYS = (1.0,) * 45
+TIMEOUT = httpx.Timeout(120, connect=5)
 UNAVAILABLE = "The news service cannot be reached. Try again in a minute."
 
 
@@ -30,14 +33,14 @@ class ApiUnavailableError(ApiError):
 
 
 class ApiClient:
-    def __init__(self, http: httpx.Client, retry_delays: Sequence[float] = (2, 5, 10, 20)) -> None:
+    def __init__(self, http: httpx.Client, retry_delays: Sequence[float] = RETRY_DELAYS) -> None:
         self._http = http
         self._retry_delays = retry_delays
 
     @classmethod
     def connect(cls, url: str, key: str | None) -> "ApiClient":
         headers = {"X-API-Key": key} if key else {}
-        return cls(httpx.Client(base_url=url, headers=headers, timeout=120))
+        return cls(httpx.Client(base_url=url, headers=headers, timeout=TIMEOUT))
 
     def _get(self, path: str, **filters: Any) -> bytes:
         """Read from the API, with time for a host that is waking up."""
