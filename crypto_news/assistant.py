@@ -2,6 +2,7 @@
 
 import logging
 import re
+import time
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from threading import Lock
@@ -17,6 +18,8 @@ from pydantic_ai.exceptions import (
 )
 from pydantic_ai.messages import ModelMessage
 from pydantic_ai.models import Model
+from pydantic_ai.models.fallback import FallbackModel
+from pydantic_ai.settings import ModelSettings
 from pydantic_ai.usage import UsageLimits
 
 from crypto_news.llm import load_model
@@ -30,9 +33,13 @@ logger = logging.getLogger(__name__)
 MAX_QUESTION_LENGTH = 500
 USAGE_LIMITS = UsageLimits(request_limit=6, tool_calls_limit=10)
 LISTED_COINS = 20
+# How long to wait for a model that has a backup.
+BACKUP_AFTER_SECONDS = 20
 
 _LINK = re.compile(r"!*\[([^\]]*)\]\([^)]*\)")
 _CITATION = re.compile(r" ?\[(\d+(?:\s*,\s*\d+)*)\]")
+# Some models write a citation as they were trained to, such as 【3†L1-L5】.
+_OTHER_CITATION = re.compile(r"【(\d+)[^】]*】")
 
 
 class AssistantError(Exception):
@@ -248,6 +255,7 @@ def _build_answer(text: str, articles: list[Article]) -> Answer:
     def unlink(match: re.Match[str]) -> str:
         return f"[{match[1]}]" if match[1].isdecimal() else match[1]
 
+    text = _OTHER_CITATION.sub(r"[\1]", text)
     checked = _CITATION.sub(check, _LINK.sub(unlink, text)).strip()
     sources = [
         Source(
@@ -270,10 +278,18 @@ async def ask(
     if not question.strip() or len(question) > MAX_QUESTION_LENGTH:
         raise AssistantError(f"Ask a question of up to {MAX_QUESTION_LENGTH} characters.")
     research = _Research(engine, market, conversation)
+    if isinstance(model, str):
+        model = load_model(model)
+    settings = ModelSettings(thinking=False)
+    if isinstance(model, FallbackModel):
+        settings["request_timeout"] = BACKUP_AFTER_SECONDS
+        settings["max_retries"] = 0
+    started = time.monotonic()
     try:
         result = await _assistant.run(
             question,
-            model=load_model(model) if isinstance(model, str) else model,
+            model=model,
+            model_settings=settings,
             deps=research,
             message_history=conversation.messages,
             usage_limits=USAGE_LIMITS,
@@ -287,6 +303,12 @@ async def ask(
                 "does not help, the limit for today is used up."
             ) from error
         raise AssistantError("The language model is unavailable right now. Try again.") from error
+    logger.info(
+        "%s answered in %.1f s after %d requests",
+        result.response.model_name,
+        time.monotonic() - started,
+        result.usage.requests,
+    )
     conversation.messages = result.all_messages()
     answer = _build_answer(result.output, conversation.articles)
     answer.uses_prices = "prices" in research.looked_up

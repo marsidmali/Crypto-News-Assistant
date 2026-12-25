@@ -72,6 +72,16 @@ def test_citations_of_articles_that_were_never_found_are_removed(
     assert [s.number for s in answer.sources] == [1]
 
 
+def test_other_ways_of_citing_are_understood(store: Store, make_article: MakeArticle) -> None:
+    store.add([make_article("a", "Bitcoin rallies")])
+    model = scripted(
+        searches("bitcoin"), says("It went up\u30101\u2020L1-L5\u3011. Down\u30107\u3011.")
+    )
+    question = "What happened?"
+    answer = asyncio.run(ask(question, SearchEngine(store, None), MARKET, model, Conversation()))
+    assert (answer.text, [s.number for s in answer.sources]) == ("It went up [1]. Down.", [1])
+
+
 def test_an_answer_without_citations_is_sent_back_once(
     store: Store, make_article: MakeArticle
 ) -> None:
@@ -190,6 +200,20 @@ def test_a_backup_model_answers_when_the_first_one_fails(
     assert "search_news" in answer.text
     with pytest.raises(AssistantError, match="limit"):
         asyncio.run(ask("Hi", engine, MARKET, FallbackModel(broken, broken), Conversation()))
+
+
+def test_a_backup_model_answers_when_the_first_one_is_slow(
+    store: Store, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def think(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        await asyncio.sleep(30)
+        return says("Too late")
+
+    monkeypatch.setattr("crypto_news.assistant.BACKUP_AFTER_SECONDS", 0.1)
+    engine = SearchEngine(store, None)
+    model = FallbackModel(FunctionModel(think), scripted(says("Hi")))
+    answer = asyncio.run(ask("Hi", engine, MARKET, model, Conversation()))
+    assert answer.text == "Hi"
 
 
 def test_backup_models_are_listed_after_commas() -> None:
