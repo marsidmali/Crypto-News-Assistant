@@ -75,11 +75,17 @@ def test_citations_of_articles_that_were_never_found_are_removed(
 def test_other_ways_of_citing_are_understood(store: Store, make_article: MakeArticle) -> None:
     store.add([make_article("a", "Bitcoin rallies")])
     model = scripted(
-        searches("bitcoin"), says("It went up\u30101\u2020L1-L5\u3011. Down\u30107\u3011.")
+        searches("bitcoin"),
+        says(
+            "It went up\u30101\u2020L1-L5\u3011. Down\u30107\u3011. Now $5 \u3010coin_price\u3011."
+        ),
     )
     question = "What happened?"
     answer = asyncio.run(ask(question, SearchEngine(store, None), MARKET, model, Conversation()))
-    assert (answer.text, [s.number for s in answer.sources]) == ("It went up [1]. Down.", [1])
+    assert (answer.text, [s.number for s in answer.sources]) == (
+        "It went up [1]. Down. Now $5.",
+        [1],
+    )
 
 
 def test_an_answer_without_citations_is_sent_back_once(
@@ -213,6 +219,17 @@ def test_a_backup_model_answers_when_the_first_one_is_slow(
     engine = SearchEngine(store, None)
     model = FallbackModel(FunctionModel(think), scripted(says("Hi")))
     answer = asyncio.run(ask("Hi", engine, MARKET, model, Conversation()))
+    assert answer.text == "Hi"
+
+
+def test_a_backup_model_answers_when_the_first_one_sends_an_error_as_text(
+    store: Store, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    broken = scripted(says("[ERROR: Agent failed (terminated), API failed]"))
+    models = {"broken": broken, "backup": scripted(says("Hi"))}
+    monkeypatch.setattr("pydantic_ai.models.fallback.infer_model", lambda name: models[name])
+    model = load_model("broken, backup")
+    answer = asyncio.run(ask("Hi", SearchEngine(store, None), MARKET, model, Conversation()))
     assert answer.text == "Hi"
 
 

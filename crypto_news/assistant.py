@@ -40,6 +40,7 @@ _LINK = re.compile(r"!*\[([^\]]*)\]\([^)]*\)")
 _CITATION = re.compile(r" ?\[(\d+(?:\s*,\s*\d+)*)\]")
 # Some models write a citation as they were trained to, such as 【3†L1-L5】.
 _OTHER_CITATION = re.compile(r"【(\d+)[^】]*】")
+_OTHER_NOTE = re.compile(r"\s*【[^】]*】")
 
 
 class AssistantError(Exception):
@@ -255,7 +256,7 @@ def _build_answer(text: str, articles: list[Article]) -> Answer:
     def unlink(match: re.Match[str]) -> str:
         return f"[{match[1]}]" if match[1].isdecimal() else match[1]
 
-    text = _OTHER_CITATION.sub(r"[\1]", text)
+    text = _OTHER_NOTE.sub("", _OTHER_CITATION.sub(r"[\1]", text))
     checked = _CITATION.sub(check, _LINK.sub(unlink, text)).strip()
     sources = [
         Source(
