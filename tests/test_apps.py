@@ -232,7 +232,9 @@ def test_page_shows_prices_and_logos_and_looks_up_a_coin(web: None) -> None:
 
     page.segmented_control(key="chart-period").select("1 year").run()
     assert not page.exception
-    assert "Highest in 1 year" in " ".join(element.proto.body for element in page.get("html"))
+    facts = " ".join(element.proto.body for element in page.get("html"))
+    assert "Highest in 1 year" in facts
+    assert "<dt>Traded in 1 year</dt><dd>$1.4 billion</dd>" in facts
     assert len(page.get("vega_lite_chart")) == charts
 
 

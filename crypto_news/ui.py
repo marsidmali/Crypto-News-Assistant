@@ -107,6 +107,13 @@ def format_price(price: float) -> str:
     return f"${price:.2f}" if price >= 1 else f"${Decimal(f'{price:.4g}'):f}"
 
 
+def format_volume(dollars: float) -> str:
+    for size, name in ((1e9, "billion"), (1e6, "million")):
+        if dollars >= size:
+            return f"${dollars / size:,.1f} {name}"
+    return f"${dollars:,.0f}"
+
+
 def sparkline(values: Sequence[float], color: str) -> str:
     """A small line chart as an image address. Streamlit removes SVG elements from HTML."""
     low, high = min(values), max(values)
@@ -202,7 +209,7 @@ def show_coin(client: ApiClient, symbol: str) -> None:
         facts = {
             f"Lowest in {label}": format_price(history.low),
             f"Highest in {label}": format_price(history.high),
-            "Traded in 24 hours": f"${history.quote.volume / 1e6:,.1f} million",
+            f"Traded in {label}": format_volume(history.volume),
         }
         rows = [f"<div><dt>{name}</dt><dd>{fact}</dd></div>" for name, fact in facts.items()]
         st.html(f"<dl>{''.join(rows)}</dl>")

@@ -35,9 +35,11 @@ def test_any_coin_has_a_history_with_times() -> None:
     assert year.points[1].time == datetime(1970, 1, 1, 0, 30, tzinfo=UTC)
     assert datetime.now(UTC) - year.points[-1].time < timedelta(minutes=1)
     assert (round(year.change_percent, 1), year.low, year.high) == (-10, 9, 11)
+    assert year.volume == 1_400_000_001
 
     day = live.history("ETH", "day")
-    assert day and (day.low, day.high) == (9, 10)  # As Binance reports them for 24 hours.
+    # As Binance reports them for 24 hours.
+    assert day and (day.low, day.high, day.volume) == (9, 10, 1_000_000)
     assert live.history("NOPE", "day") is None
 
 

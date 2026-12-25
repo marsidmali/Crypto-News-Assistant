@@ -51,10 +51,14 @@ jobs:
           market = Market()
           top = market.top()
           print(len(market.coins()), 'coins:', *(f'{q.symbol} {q.price} {q.change_percent:.2f}%' for q in top), sep='\n')
+          volumes = []
           for period, count in {'day': 280, 'week': 160, 'month': 170, 'year': 350}.items():
               history = market.history('BTC', period)
               print(period, len(history.points), 'prices from', history.points[0].time)
               assert len(history.points) > count
+              volumes.append(history.volume)
+          print('traded', volumes)
+          assert volumes == sorted(volumes) and volumes[1] > 2 * volumes[0]
           logos = sum(market.logo(q.symbol) is not None for q in top)
           print(logos, 'of', len(top), 'have a logo')
           assert logos > 30

@@ -73,6 +73,7 @@ class History(BaseModel):
     change_percent: float
     low: float
     high: float
+    volume: float
     points: list[Point]
 
 
@@ -86,6 +87,7 @@ class _Candle(NamedTuple):
     open: float
     high: float
     low: float
+    volume: float
 
 
 def _to_quote(ticker: _Ticker) -> Quote | None:
@@ -156,11 +158,12 @@ class Market:
             change_percent=100 * (quote.price / candles[0].open - 1),
             low=min(quote.price, *(candle.low for candle in candles)),
             high=max(quote.price, *(candle.high for candle in candles)),
+            volume=sum(candle.volume for candle in candles),
             points=[*(Point(time=candle.time, price=candle.open) for candle in candles), now],
         )
         if period == "day":  # The same numbers as in the list of coins.
             history.change_percent = quote.change_percent
-            history.low, history.high = quote.low, quote.high
+            history.low, history.high, history.volume = quote.low, quote.high, quote.volume
         return history
 
     def logo(self, symbol: str) -> Logo | None:
@@ -206,8 +209,14 @@ class Market:
             response = self._client.get(f"{API_URL}/klines", params=parameters)
             response.raise_for_status()
             candles = [
-                _Candle(datetime.fromtimestamp(start / 1000, UTC), *map(float, prices[:3]))
-                for start, *prices in response.json()
+                _Candle(
+                    time=datetime.fromtimestamp(row[0] / 1000, UTC),
+                    open=float(row[1]),
+                    high=float(row[2]),
+                    low=float(row[3]),
+                    volume=float(row[7]),  # In dollars. The one before it is in coins.
+                )
+                for row in response.json()
             ]
         except (httpx.HTTPError, ValueError) as error:
             logger.warning("No chart for %s: %s", symbol, error)
