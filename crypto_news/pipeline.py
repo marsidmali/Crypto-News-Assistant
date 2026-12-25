@@ -6,13 +6,17 @@ import time
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 
+import httpx
+
 from crypto_news.analysis import analyse
 from crypto_news.briefing import write_briefing
 from crypto_news.config import Settings
 from crypto_news.feeds import fetch_all
+from crypto_news.market import fetch_coins
 from crypto_news.models import (
     ArticleAnalysis,
     Briefing,
+    Coin,
     FeedStatus,
     FetchedArticle,
     RunReport,
@@ -28,6 +32,7 @@ PARALLEL_ANALYSES = 3
 
 Fetch = Callable[[], Awaitable[tuple[list[FeedStatus], list[FetchedArticle]]]]
 Analyse = Callable[[FetchedArticle, str], Awaitable[ArticleAnalysis]]
+FetchCoins = Callable[[], list[Coin]]
 Brief = Callable[[list[Story], str], Awaitable[Briefing | None]]
 
 
@@ -98,6 +103,7 @@ async def ingest(
     fetch: Fetch = fetch_all,
     analyse: Analyse = analyse,
     brief: Brief = write_briefing,
+    fetch_coins: FetchCoins = fetch_coins,
     embedder: Embedder | None = None,
 ) -> RunReport:
     statuses, fetched = await fetch()
@@ -127,6 +133,11 @@ async def ingest(
     briefing = (
         await _brief(store, settings.llm_model, brief) if analysed and settings.llm_model else None
     )
+
+    try:
+        store.save_coins(await asyncio.to_thread(fetch_coins))
+    except (httpx.HTTPError, ValueError, KeyError) as error:
+        logger.warning("Could not update the list of coins: %s", error)
 
     store.prune(settings.retention_days)
     report = RunReport(

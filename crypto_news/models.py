@@ -127,6 +127,12 @@ def group_stories(articles: list[Article]) -> list[Story]:
     return stories
 
 
+class Coin(BaseModel):
+    symbol: str
+    name: str
+    icon: str
+
+
 class Link(BaseModel):
     title: str
     url: str

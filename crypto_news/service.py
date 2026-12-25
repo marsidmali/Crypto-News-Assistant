@@ -10,6 +10,7 @@ from pydantic_ai.messages import ModelMessagesTypeAdapter
 from crypto_news.assistant import Answer, AssistantError, Conversation, ask
 from crypto_news.config import Settings
 from crypto_news.edition import refresh
+from crypto_news.market import Market
 from crypto_news.models import Article
 from crypto_news.search import LocalEmbedder, SearchEngine
 from crypto_news.store import Store, StoredConversation
@@ -30,6 +31,7 @@ class NewsService:
         self.store = store
         self._embedder = LocalEmbedder() if settings.embeddings_enabled else None
         self.engine = SearchEngine(store, self._embedder)
+        self.market = Market()
 
     async def keep_fresh(self) -> None:
         """Look for newer news now and every few minutes."""

@@ -14,6 +14,7 @@ from crypto_news.config import Settings, get_settings
 from crypto_news.models import (
     ArticleAnalysis,
     Briefing,
+    Coin,
     FeedStatus,
     FetchedArticle,
     RunReport,
@@ -46,6 +47,10 @@ class Analyst:
         return ArticleAnalysis(summary=f"About {article.id}", sentiment="bullish", coins=["BTC"])
 
 
+def no_coins() -> list[Coin]:
+    return []
+
+
 async def no_briefing(stories: list[Story], model: str) -> None:
     return None
 
@@ -55,7 +60,15 @@ def collect(
 ) -> RunReport:
     embedder = TopicEmbedder()
     return asyncio.run(
-        ingest(config, store, fetch=fetch, analyse=analyse, brief=brief, embedder=embedder)
+        ingest(
+            config,
+            store,
+            fetch=fetch,
+            analyse=analyse,
+            brief=brief,
+            fetch_coins=no_coins,
+            embedder=embedder,
+        )
     )
 
 
@@ -162,7 +175,14 @@ def test_a_failing_embedding_model_does_not_fail_the_run(
     config = settings()
     fetch = fetching(make_article("a"))
     report = asyncio.run(
-        ingest(config, store, fetch=fetch, analyse=Analyst(), embedder=BrokenEmbedder())
+        ingest(
+            config,
+            store,
+            fetch=fetch,
+            analyse=Analyst(),
+            fetch_coins=no_coins,
+            embedder=BrokenEmbedder(),
+        )
     )
     assert report.new_articles == 1
 
@@ -183,7 +203,14 @@ def test_the_command_reports_failure_to_the_scheduler(
 ) -> None:
     async def run(config: Settings, store: Store) -> RunReport:
         fetch = fetching(make_article("a"), error=None if readable else "HTTP 403")
-        return await ingest(config, store, fetch=fetch, analyse=Analyst(), embedder=TopicEmbedder())
+        return await ingest(
+            config,
+            store,
+            fetch=fetch,
+            analyse=Analyst(),
+            fetch_coins=no_coins,
+            embedder=TopicEmbedder(),
+        )
 
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("DATABASE_URL", database_url)

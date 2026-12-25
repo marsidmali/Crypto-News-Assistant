@@ -1,7 +1,10 @@
-"""The web app's pages: the news with filters, and questions about the news."""
+"""The web app's page: prices, the briefing, the assistant and the news."""
 
 import re
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
+from html import escape
+from urllib.parse import quote
 
 import altair as alt
 
@@ -13,14 +16,14 @@ from crypto_news.api import ChatAnswer
 from crypto_news.assistant import MAX_QUESTION_LENGTH, Answer
 from crypto_news.client import ApiClient, ApiError
 from crypto_news.config import bootstrap
-from crypto_news.models import Briefing, RunReport, Sentiment, Story
+from crypto_news.models import Briefing, Coin, RunReport, Sentiment, Story
 from crypto_news.store import DaySentiment, Overview
 
 PERIODS = {"24 hours": 1, "3 days": 3, "7 days": 7, "14 days": 14}
 SENTIMENTS: dict[Sentiment, str] = {
-    "bullish": ":green-badge[▲ Bullish]",
-    "neutral": ":gray-badge[● Neutral]",
-    "bearish": ":red-badge[▼ Bearish]",
+    "bullish": "▲ Bullish",
+    "neutral": "● Neutral",
+    "bearish": "▼ Bearish",
 }
 # With arrows, labels and sides, these also work for colour-blind readers.
 BULLISH_COLOR, BEARISH_COLOR = "#00a888", "#eb6263"
@@ -28,6 +31,7 @@ LABEL_COLOR = "#a5b1c7"
 CHART_COINS = 8
 PAGE_SIZE = 15
 MAX_LISTED = 200
+CHAT_HEIGHT = 420
 EXAMPLES = (
     "What were the biggest stories today?",
     "What is the latest on Bitcoin ETFs?",
@@ -59,14 +63,71 @@ def link(text: str, url: str) -> str:
     return f"[{plain(text)}](<{url}>)"
 
 
-def show_story(story: Story) -> None:
+def icon(url: str | None) -> str:
+    return f'<img src="{escape(url)}" alt="" loading="lazy">' if url else ""
+
+
+def format_price(price: float) -> str:
+    if price >= 1000:
+        return f"${price:,.0f}"
+    return f"${price:.2f}" if price >= 1 else f"${price:.4g}"
+
+
+def sparkline(values: Sequence[float], color: str) -> str:
+    """A small line chart as an image address. Streamlit removes SVG elements from HTML."""
+    low, high = min(values), max(values)
+    height, step = (high - low) or 1, 100 / max(len(values) - 1, 1)
+    points = " ".join(
+        f"{i * step:.1f},{26 - 24 * (value - low) / height:.1f}" for i, value in enumerate(values)
+    )
+    svg = (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 28" preserveAspectRatio="none">'
+        f'<polygon points="0,28 {points} 100,28" fill="{color}" opacity="0.15"/>'
+        f'<polyline points="{points}" fill="none" stroke="{color}" stroke-width="2" '
+        'vector-effect="non-scaling-stroke"/></svg>'
+    )
+    return f"data:image/svg+xml,{quote(svg)}"
+
+
+def quote_card(coin: Coin, price: float, change: float, day: Sequence[float]) -> str:
+    rising = change >= 0
+    chart = sparkline(day, BULLISH_COLOR if rising else BEARISH_COLOR)
+    return (
+        f'<div class="quote {"up" if rising else "down"}">'
+        f"<div>{icon(coin.icon)}<b>{escape(coin.symbol)}</b>"
+        f'<span class="change">{"▲" if rising else "▼"} {abs(change):.2f}%</span></div>'
+        f'<div class="price">{format_price(price)}</div>'
+        f'<img class="day" src="{chart}" alt="{escape(coin.name)}, last 24 hours"></div>'
+    )
+
+
+@st.fragment(run_every=60)
+def show_market(client: ApiClient) -> None:
+    try:
+        quotes = client.market()
+    except ApiError:
+        return
+    if quotes:
+        cards = "".join(quote_card(q.coin, q.price, q.change_percent, q.day) for q in quotes)
+        st.html(f'<div class="market">{cards}</div>')
+        st.caption(
+            "Change and chart over 24 hours. Prices by [Binance](https://www.binance.com), ranking "
+            "and icons by [CoinGecko](https://www.coingecko.com)."
+        )
+
+
+def show_story(story: Story, icons: Mapping[str, str]) -> None:
     article = story.article
     with st.container(border=True, key=f"story-{article.sentiment}-{article.id}"):
-        details = [f":gray[{plain(article.source)} · {age(article.published_at)}]"]
+        details = [f"<span>{escape(article.source)} · {age(article.published_at)}</span>"]
         if article.sentiment:
-            details.append(SENTIMENTS[article.sentiment])
-        details += [f":gray-badge[{plain(coin)}]" for coin in article.coins[:4]]
-        st.markdown(" ".join(details))
+            label = SENTIMENTS[article.sentiment]
+            details.append(f'<span class="tag {article.sentiment}">{label}</span>')
+        details += [
+            f'<span class="tag">{icon(icons.get(coin))}{escape(coin)}</span>'
+            for coin in article.coins[:4]
+        ]
+        st.html(f'<div class="details">{"".join(details)}</div>')
         st.markdown(f"##### {link(article.title, article.url)}")
         st.markdown(plain(article.text))
         others = {a.source: a for a in reversed(story.others) if a.source != article.source}
@@ -165,23 +226,33 @@ def show_problems(report: RunReport) -> None:
                 st.markdown(f"- **AI analysis** stopped early: {plain(report.analysis_error)}")
 
 
-def news_page() -> None:
-    st.title("Crypto news")
+def page() -> None:
+    st.title("Crypto News Assistant")
     try:
         with st.spinner("Loading the news…"):
-            _news(get_client())
+            _page(get_client())
     except ApiError as error:
         st.error(str(error))
 
 
-def _news(client: ApiClient) -> None:
-    report = client.health().last_run
+def _page(client: ApiClient) -> None:
+    health = client.health()
+    show_market(client)
+    report = health.last_run
     if not report:
         st.info("The first news is being collected. Reload the page in a minute.")
         return
-    st.caption(f"Updated {age(report.finished_at)}")
-    if briefing := client.briefing():
-        show_briefing(briefing)
+
+    briefing = client.briefing()
+    if briefing:
+        left, right = st.columns([3, 2])
+        with left:
+            show_briefing(briefing)
+        with right:
+            show_chat(client, health.questions_enabled)
+    else:
+        show_chat(client, health.questions_enabled)
+    st.caption(f"News updated {age(report.finished_at)}")
     show_numbers(client.overview(hours=24), client.stories(hours=24, limit=1).total, report)
 
     row = st.columns([3, 1, 1, 1, 1])
@@ -198,19 +269,20 @@ def _news(client: ApiClient) -> None:
     filters = {"hours": hours, "coin": coin, "source": source, "sentiment": sentiment}
 
     shown = st.session_state.setdefault("shown", PAGE_SIZE)
-    page = client.stories(q=query.strip() or None, limit=min(shown, MAX_LISTED), **filters)
+    found = client.stories(q=query.strip() or None, limit=min(shown, MAX_LISTED), **filters)
     news, charts = st.columns([2, 1], gap="large")
     with charts:
         show_charts(client.overview(**filters), client.trend(**filters), coin)
         show_problems(report)
     with news:
-        if not page.stories:
+        if not found.stories:
             st.info("Nothing found. Try other words, a longer period or fewer filters.")
             return
-        st.markdown("##### 1 story" if page.total == 1 else f"##### {page.total} stories")
-        for story in page.stories:
-            show_story(story)
-        if shown < min(page.total, MAX_LISTED) and st.button("Show more"):
+        st.markdown("##### 1 story" if found.total == 1 else f"##### {found.total} stories")
+        icons = {coin.symbol: coin.icon for coin in client.coins()}
+        for story in found.stories:
+            show_story(story, icons)
+        if shown < min(found.total, MAX_LISTED) and st.button("Show more"):
             st.session_state.shown += PAGE_SIZE
             st.rerun()
 
@@ -231,35 +303,33 @@ def show_answer(answer: Answer) -> None:
         st.caption("This answer names no sources, so check it before you rely on it.")
 
 
-def ask_page() -> None:
-    st.title("Ask the news")
-    st.caption(
-        "AI answers based on the collected articles. They can be wrong. Not financial advice."
-    )
-    client = get_client()
-    try:
-        enabled = client.health().questions_enabled
-    except ApiError as error:
-        st.error(str(error))
-        return
-    if not enabled:
-        st.info("Questions are turned off because no language model is configured.")
-        return
+@st.fragment
+def show_chat(client: ApiClient, enabled: bool) -> None:
+    with st.container(border=True, key="chat"):
+        st.subheader("Ask the assistant")
+        history: list[tuple[str, ChatAnswer]] = st.session_state.setdefault("history", [])
+        messages = st.container(height=CHAT_HEIGHT if history else "content", border=False)
+        question = st.chat_input(
+            "Ask about crypto news" if enabled else "Needs a language model, see the README",
+            max_chars=MAX_QUESTION_LENGTH,
+            disabled=not enabled,
+        )
+        if history and st.button("New conversation", type="tertiary"):
+            history.clear()
+            st.rerun()
+        with messages:
+            for past_question, answer in history:
+                st.chat_message("user").markdown(plain(past_question))
+                with st.chat_message("assistant"):
+                    show_answer(answer)
+            if not history and not question:
+                question = st.pills("Try one of these", EXAMPLES, disabled=not enabled)
+            if question:
+                _answer(client, question, history)
+        st.caption("Answers are based on the articles and can be wrong. Not financial advice.")
 
-    history: list[tuple[str, ChatAnswer]] = st.session_state.setdefault("history", [])
-    if history and st.button("New conversation"):
-        history.clear()
-    for past_question, answer in history:
-        st.chat_message("user").markdown(plain(past_question))
-        with st.chat_message("assistant"):
-            show_answer(answer)
 
-    question = st.chat_input("Ask about crypto news", max_chars=MAX_QUESTION_LENGTH)
-    if not history and not question:
-        question = st.pills("Try one of these", EXAMPLES)
-    if not question:
-        return
-
+def _answer(client: ApiClient, question: str, history: list[tuple[str, ChatAnswer]]) -> None:
     st.chat_message("user").markdown(plain(question))
     with st.chat_message("assistant"):
         try:
@@ -269,5 +339,5 @@ def ask_page() -> None:
         except ApiError as error:
             st.error(str(error))
             return
+        show_answer(answer)
     history.append((question, answer))
-    st.rerun()

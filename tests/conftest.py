@@ -1,8 +1,9 @@
 import os
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
+import httpx
 import numpy as np
 import psycopg
 import pytest
@@ -16,6 +17,25 @@ from crypto_news.store import Store
 models.ALLOW_MODEL_REQUESTS = False
 
 MakeArticle = Callable[..., FetchedArticle]
+
+
+def binance(prices: Mapping[str, Sequence[float]], *, age_hours: float = 0) -> httpx.MockTransport:
+    """Answers like Binance for these coins, with 30 minutes between their prices."""
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        values = prices.get(request.url.params["symbol"].removesuffix("USDT"))
+        if not values:
+            return httpx.Response(400, json={"code": -1121, "msg": "Invalid symbol."})
+        end = (datetime.now(UTC) - timedelta(hours=age_hours)).timestamp() * 1000
+        opened = [*values[:1], *values]  # Each candle opens where the one before closed.
+        start = end - 1_800_000 * (len(values) - 1)
+        candles = [
+            [int(start) + 1_800_000 * i, str(opened[i]), "", "", str(close)]
+            for i, close in enumerate(values)
+        ]
+        return httpx.Response(200, json=candles)
+
+    return httpx.MockTransport(respond)
 
 
 class TopicEmbedder:

@@ -6,7 +6,7 @@ from pathlib import Path
 
 import httpx
 import pytest
-from conftest import MakeArticle
+from conftest import MakeArticle, binance
 from fastapi.testclient import TestClient
 from pydantic_ai.models import infer_model
 from streamlit.testing.v1 import AppTest
@@ -15,7 +15,16 @@ from crypto_news import cli
 from crypto_news.api import app
 from crypto_news.client import ApiClient, ApiError
 from crypto_news.config import bootstrap, get_settings
-from crypto_news.models import ArticleAnalysis, Briefing, FeedStatus, Link, RunReport, Topic
+from crypto_news.market import Market
+from crypto_news.models import (
+    ArticleAnalysis,
+    Briefing,
+    Coin,
+    FeedStatus,
+    Link,
+    RunReport,
+    Topic,
+)
 from crypto_news.store import Store
 
 APP = str(Path(__file__).parent.parent / "streamlit_app.py")
@@ -37,6 +46,9 @@ def environment(
     monkeypatch.setenv("EMBEDDINGS_ENABLED", "false")
     monkeypatch.setenv("QUESTIONS_PER_DAY", "2")
     get_settings.cache_clear()
+    monkeypatch.setattr("crypto_news.service.Market", lambda: Market(binance({"BTC": [48, 50]})))
+    icon = "https://icons.test/btc.png"
+    store.save_coins([Coin(symbol="BTC", name="Bitcoin", icon=icon)])
 
     store.add(
         [
@@ -189,13 +201,24 @@ def test_news_page_shows_the_briefing_and_every_source(
     assert "##### 2 stories" in text
 
 
-def test_ask_page_answers_and_keeps_the_conversation(web: None) -> None:
-    def script() -> None:
-        from crypto_news.ui import ask_page
+def test_news_page_shows_prices_and_icons(web: None) -> None:
+    page = AppTest.from_file(APP, default_timeout=30).run()
+    assert not page.exception
+    html = " ".join(element.proto.body for element in page.get("html"))
+    assert "$50.00" in html and "▲ 4.17%" in html and "polyline" in html
+    assert html.count('src="https://icons.test/btc.png"') == 2
 
-        ask_page()
 
-    page = AppTest.from_function(script, default_timeout=30).run()
+def test_news_page_works_without_prices(web: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(app.state.service, "market", Market(binance({})))
+    page = AppTest.from_file(APP, default_timeout=30).run()
+    assert not page.exception
+    assert "##### 2 stories" in [m.value for m in page.markdown]
+    assert not any("Binance" in caption.value for caption in page.caption)
+
+
+def test_the_assistant_answers_on_the_page_and_keeps_the_conversation(web: None) -> None:
+    page = AppTest.from_file(APP, default_timeout=30).run()
     page.chat_input[0].set_value("What happened?").run()
     assert not page.exception
     assert [m.name for m in page.chat_message] == ["user", "assistant"]
@@ -203,6 +226,15 @@ def test_ask_page_answers_and_keeps_the_conversation(web: None) -> None:
     assert len(page.chat_message) == 4
     page.chat_input[0].set_value("One more?").run()
     assert page.error[0].value.startswith("Today's question limit")
+
+
+def test_the_assistant_is_disabled_without_a_model(
+    web: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(app.state.service.settings, "llm_model", None)
+    page = AppTest.from_file(APP, default_timeout=30).run()
+    assert not page.exception
+    assert page.chat_input[0].disabled
 
 
 def api_client(respond: Callable[[httpx.Request], httpx.Response], retries: int) -> ApiClient:

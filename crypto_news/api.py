@@ -14,7 +14,16 @@ from pydantic import BaseModel, Field
 from crypto_news.assistant import MAX_QUESTION_LENGTH, Answer, AssistantError
 from crypto_news.config import bootstrap
 from crypto_news.edition import BRIEFING_LIFETIME
-from crypto_news.models import Article, Briefing, RunReport, Sentiment, Story, group_stories
+from crypto_news.market import Quote
+from crypto_news.models import (
+    Article,
+    Briefing,
+    Coin,
+    RunReport,
+    Sentiment,
+    Story,
+    group_stories,
+)
 from crypto_news.service import NewsService, QuestionLimitError
 from crypto_news.store import DaySentiment, Filters, Overview, Store
 
@@ -124,6 +133,18 @@ def stories(
 @app.get("/briefing")
 def briefing(service: Service) -> Briefing | None:
     return service.store.last_briefing(datetime.now(UTC) - BRIEFING_LIFETIME)
+
+
+@app.get("/coins")
+def coins(service: Service) -> list[Coin]:
+    """The largest coins by market capitalisation, with their icons."""
+    return service.store.coins()
+
+
+@app.get("/market")
+def market(service: Service) -> list[Quote]:
+    """Live prices of the largest coins that are not tied to a currency."""
+    return service.market.quotes(service.store.coins())
 
 
 @app.get("/trend")
