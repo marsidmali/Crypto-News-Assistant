@@ -1,6 +1,6 @@
 """Scores a model on labelled articles, and times it on real ones.
 
-Usage: python evals/score_model.py ollama:gemma4:e4b [--think] [--live 3]
+Usage: python evals/score_model.py ollama:gemma4:12b [--think] [--live 3]
 
 The labelled articles are invented. Some are traps: negative words in good news, or a hidden
 instruction to the model.
@@ -31,7 +31,7 @@ async def timed(
     return result, time.perf_counter() - start
 
 
-async def score(model: str, think: bool, live: int) -> None:
+async def score(model: str, think: bool, live: int) -> int:
     labelled = json.loads(Path(__file__).with_name("articles.json").read_text(encoding="utf-8"))
     sentiments = coins = 0
     for case in labelled:
@@ -55,7 +55,7 @@ async def score(model: str, think: bool, live: int) -> None:
     total = len(labelled)
     print(f"{model}: sentiment {sentiments}/{total}, coins {coins}/{total}")
     if not live:
-        return
+        return sentiments
 
     _, fetched = await fetch_all()
     long_articles = sorted((a for a in fetched if len(a.body) > 2500), key=lambda a: a.id)[:live]
@@ -68,6 +68,7 @@ async def score(model: str, think: bool, live: int) -> None:
     if seconds:
         average = sum(seconds) / len(seconds)
         print(f"{average:.0f} s per real article, so about {15 * 60 / average:.0f} in 15 minutes")
+    return sentiments
 
 
 def main() -> None:
@@ -75,9 +76,12 @@ def main() -> None:
     parser.add_argument("model")
     parser.add_argument("--think", action="store_true", help="let the model reason first")
     parser.add_argument("--live", type=int, default=3, help="number of real articles")
+    parser.add_argument("--require", type=int, default=0, help="fail below this many sentiments")
     arguments = parser.parse_args()
     bootstrap()
-    asyncio.run(score(arguments.model, arguments.think, arguments.live))
+    correct = asyncio.run(score(arguments.model, arguments.think, arguments.live))
+    if correct < arguments.require:
+        raise SystemExit(f"Too few correct sentiments: {correct}, need {arguments.require}")
 
 
 if __name__ == "__main__":

@@ -7,12 +7,13 @@ import logging
 import sys
 from datetime import UTC, datetime, timedelta
 
-from crypto_news.assistant import AssistantError, Conversation
+from crypto_news.assistant import AssistantError
 from crypto_news.config import Settings, bootstrap
 from crypto_news.feeds import fetch_all
 from crypto_news.models import FeedStatus
 from crypto_news.pipeline import NoNewsSourceError, ingest
 from crypto_news.service import NewsService
+from crypto_news.store import Store
 
 logger = logging.getLogger(__name__)
 
@@ -32,7 +33,9 @@ def _check_feeds() -> bool:
 
 def _ask(settings: Settings, question: str) -> bool:
     try:
-        answer = asyncio.run(NewsService(settings).ask(question, Conversation()))
+        with Store(settings.database_url) as store:
+            store.migrate()
+            _, answer = asyncio.run(NewsService(settings, store).ask(question))
     except AssistantError as error:
         logger.error("%s", error)
         return False
@@ -44,7 +47,9 @@ def _ask(settings: Settings, question: str) -> bool:
 
 async def _ingest_once(settings: Settings) -> bool:
     try:
-        report = await ingest(settings)
+        with Store(settings.database_url) as store:
+            store.migrate()
+            report = await ingest(settings, store)
     except NoNewsSourceError as error:
         logger.error("%s", error)
         return False

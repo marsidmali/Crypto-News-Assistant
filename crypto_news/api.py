@@ -1,32 +1,44 @@
-"""JSON API over the same news and assistant as the web app. Interactive docs are at /docs."""
+"""The backend: a JSON API over the news and the assistant. Interactive docs are at /docs."""
 
+import secrets
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Annotated
+from uuid import UUID
 
-from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
-from crypto_news.assistant import MAX_QUESTION_LENGTH, Answer, AssistantError, Conversation
+from crypto_news.assistant import MAX_QUESTION_LENGTH, Answer, AssistantError
 from crypto_news.config import bootstrap
 from crypto_news.models import Article, RunReport, Sentiment
 from crypto_news.service import NewsService, QuestionLimitError
+from crypto_news.store import Filters, Overview, Store
 
 
 class Health(BaseModel):
     status: str
+    questions_enabled: bool
     last_run: RunReport | None
 
 
 class Question(BaseModel):
     question: str = Field(min_length=1, max_length=MAX_QUESTION_LENGTH)
+    conversation_id: UUID | None = None
+
+
+class ChatAnswer(Answer):
+    conversation_id: UUID
 
 
 @asynccontextmanager
 async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
-    app.state.service = NewsService(bootstrap())
-    yield
+    settings = bootstrap()
+    with Store(settings.database_url) as store:
+        store.migrate()
+        app.state.service = NewsService(settings, store)
+        yield
 
 
 app = FastAPI(title="Crypto News Assistant", version="2.0.0", lifespan=_lifespan)
@@ -40,38 +52,60 @@ def _service(request: Request) -> NewsService:
 Service = Annotated[NewsService, Depends(_service)]
 
 
+def _filters(
+    coin: str | None = None,
+    source: str | None = None,
+    sentiment: Sentiment | None = None,
+    hours: Annotated[int, Query(ge=1, le=24 * 365)] = 24,
+) -> Filters:
+    since = datetime.now(UTC) - timedelta(hours=hours)
+    return Filters(since=since, source=source, sentiment=sentiment, coin=coin)
+
+
+ArticleFilters = Annotated[Filters, Depends(_filters)]
+
+
+def _check_key(service: Service, x_api_key: Annotated[str, Header()] = "") -> None:
+    """Questions cost money or quota, so a key can restrict them to our own web app."""
+    expected = service.settings.api_key
+    if expected and not secrets.compare_digest(x_api_key.encode(), expected.encode()):
+        raise HTTPException(401, "A valid X-API-Key header is required.")
+
+
 @app.get("/health")
 def health(service: Service) -> Health:
-    service.refresh()
-    return Health(status="ok", last_run=service.store.last_run())
+    return Health(
+        status="ok",
+        questions_enabled=bool(service.settings.llm_model),
+        last_run=service.store.last_run(),
+    )
 
 
 @app.get("/articles")
 def articles(
     service: Service,
-    q: Annotated[str | None, Query(description="Rank by relevance to this text")] = None,
-    coin: str | None = None,
-    source: str | None = None,
-    sentiment: Sentiment | None = None,
-    hours: Annotated[int, Query(ge=1, le=24 * 365)] = 24,
-    limit: Annotated[int, Query(ge=1, le=100)] = 20,
+    filters: ArticleFilters,
+    q: Annotated[
+        str | None, Query(max_length=200, description="Rank by relevance to this text")
+    ] = None,
+    limit: Annotated[int, Query(ge=1, le=200)] = 20,
 ) -> list[Article]:
-    service.refresh()
-    since = datetime.now(UTC) - timedelta(hours=hours)
-    if q:
-        return service.engine.search(
-            q, limit=limit, since=since, source=source, sentiment=sentiment, coin=coin
-        )
-    return service.store.articles(
-        since=since, source=source, sentiment=sentiment, coin=coin, limit=limit
-    )
+    if q and q.strip():
+        return service.engine.search(q, filters, limit=limit)
+    return service.store.articles(filters, limit=limit)
 
 
-@app.post("/ask")
-async def ask(body: Question, service: Service) -> Answer:
+@app.get("/overview")
+def overview(service: Service, filters: ArticleFilters) -> Overview:
+    return service.store.overview(filters)
+
+
+@app.post("/ask", dependencies=[Depends(_check_key)])
+async def ask(body: Question, service: Service) -> ChatAnswer:
     try:
-        return await service.ask(body.question, Conversation())
+        conversation_id, answer = await service.ask(body.question, body.conversation_id)
     except QuestionLimitError as error:
         raise HTTPException(429, str(error)) from error
     except AssistantError as error:
         raise HTTPException(503, str(error)) from error
+    return ChatAnswer(conversation_id=conversation_id, **answer.model_dump())

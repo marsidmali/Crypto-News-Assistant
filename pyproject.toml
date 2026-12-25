@@ -11,6 +11,7 @@ dependencies = [
     "feedparser>=6.0.14",
     "httpx>=0.29",
     "numpy>=2.4",
+    "psycopg[binary,pool]>=3.3",
     "pydantic>=2.14",
     "pydantic-ai-slim[anthropic,groq,openai]>=2.84,<3",
     "pydantic-settings>=2.16",
@@ -25,6 +26,7 @@ crypto-news = "crypto_news.cli:main"
 [dependency-groups]
 dev = [
     "mypy>=2.5",
+    "pgserver>=0.1.4",
     "pytest>=9.2",
     "ruff>=0.17",
 ]
@@ -45,6 +47,8 @@ line-length = 100
 target-version = "py311"
 
 [tool.ruff.lint]
+# S608: queries are assembled from LiteralString only, which mypy verifies.
+ignore = ["S608"]
 select = ["E", "F", "I", "B", "UP", "S", "SIM", "RUF"]
 
 [tool.ruff.lint.per-file-ignores]

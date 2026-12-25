@@ -14,12 +14,12 @@ COPY .streamlit .streamlit
 COPY crypto_news crypto_news
 RUN uv sync --locked --no-dev
 
-ENV PATH="/app/.venv/bin:$PATH" \
-    DATABASE_PATH=/data/news.db \
-    FASTEMBED_CACHE_PATH=/data/models
-RUN useradd --create-home app && mkdir /data && chown app /data
+ENV PATH="/app/.venv/bin:$PATH" FASTEMBED_CACHE_PATH=/app/models
+RUN useradd --create-home app && mkdir models && chown app models
 USER app
-VOLUME /data
+# Part of the image, so that a new container can search at once.
+RUN python -c "from crypto_news.search import LocalEmbedder; LocalEmbedder().embed(['ready'])"
 
-EXPOSE 8501
-CMD ["streamlit", "run", "streamlit_app.py", "--server.address=0.0.0.0", "--server.port=8501"]
+EXPOSE 8000
+# The API. compose.yaml runs the web app and the collector from this image too.
+CMD ["sh", "-c", "exec uvicorn crypto_news.api:app --host 0.0.0.0 --port ${PORT:-8000}"]

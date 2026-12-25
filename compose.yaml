@@ -1,4 +1,4 @@
-# Runs everything on one machine: a laptop, or a cloud server such as AWS Lightsail or EC2.
+# Runs the whole system on one machine, for development or on a server.
 x-app: &app
   build: .
   image: crypto-news
@@ -6,25 +6,41 @@ x-app: &app
   env_file:
     - path: .env
       required: false
-  volumes:
-    - news:/data
+  environment: &environment
+    DATABASE_URL: postgresql://postgres:postgres@db:5432/postgres
+    API_URL: http://api:8000
+  depends_on:
+    db:
+      condition: service_healthy
 
+# Published ports are only reachable from this machine. Put a proxy with HTTPS in front to open them.
 services:
+  db:
+    image: pgvector/pgvector:pg17
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD: postgres
+    volumes:
+      - postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres"]
+      interval: 3s
+      retries: 20
+
   collector:
     <<: *app
-    command: crypto-news ingest --every 60
-
-  ui:
-    <<: *app
-    ports:
-      - "8501:8501"
+    command: crypto-news ingest --every 180
 
   api:
     <<: *app
-    command: uvicorn crypto_news.api:app --host 0.0.0.0 --port 8000
-    # Only reachable from this machine. It has no login, so think before opening it up.
     ports:
       - "127.0.0.1:8000:8000"
 
+  ui:
+    <<: *app
+    command: streamlit run streamlit_app.py --server.address=0.0.0.0 --server.port=8501
+    ports:
+      - "127.0.0.1:8501:8501"
+
 volumes:
-  news:
+  postgres:

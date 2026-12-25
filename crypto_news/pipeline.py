@@ -78,12 +78,12 @@ def _embed_new(store: Store, embedder: Embedder) -> None:
 
 async def ingest(
     settings: Settings,
+    store: Store,
     *,
     fetch: Fetch = fetch_all,
     analyse: Analyse = analyse,
     embedder: Embedder | None = None,
 ) -> RunReport:
-    store = Store(settings.database_path)
     statuses, fetched = await fetch()
     if all(status.error for status in statuses):
         raise NoNewsSourceError("No feed could be read. Is the network blocking news sites?")

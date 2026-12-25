@@ -1,20 +1,17 @@
 """The web app's pages: the news with filters, and questions about the news."""
 
-import asyncio
 import re
-from collections import Counter
-from collections.abc import Coroutine
-from datetime import UTC, datetime, timedelta
-from threading import Thread
-from typing import Any
+from datetime import UTC, datetime
 
 import altair as alt
 import streamlit as st
 
-from crypto_news.assistant import MAX_QUESTION_LENGTH, Answer, AssistantError, Conversation
+from crypto_news.api import ChatAnswer
+from crypto_news.assistant import MAX_QUESTION_LENGTH, Answer
+from crypto_news.client import ApiClient, ApiError
 from crypto_news.config import bootstrap
-from crypto_news.models import Article, Sentiment
-from crypto_news.service import NewsService
+from crypto_news.models import Article, RunReport, Sentiment
+from crypto_news.store import Overview
 
 PERIODS = {"24 hours": 1, "3 days": 3, "7 days": 7, "14 days": 14}
 SENTIMENTS: dict[Sentiment, str] = {
@@ -26,7 +23,8 @@ SENTIMENTS: dict[Sentiment, str] = {
 CHART_COLORS = {"light": ("#257de0", "#ec4647"), "dark": ("#338ced", "#eb6263")}
 CHART_COINS = 8
 PAGE_SIZE = 25
-ANSWER_TIMEOUT_SECONDS = 120
+MAX_LISTED = 200
+SEARCH_RESULTS = 50
 EXAMPLES = (
     "What were the biggest stories today?",
     "What is the latest on Bitcoin ETFs?",
@@ -34,27 +32,10 @@ EXAMPLES = (
 )
 
 
-@st.cache_resource(show_spinner="Loading the news…")
-def get_service() -> NewsService:
-    return NewsService(bootstrap())
-
-
 @st.cache_resource
-def _event_loop() -> asyncio.AbstractEventLoop:
-    # Streamlit runs every interaction in a new thread. The LLM clients keep connections open
-    # between calls, and those only work on the event loop that opened them, so all share one.
-    loop = asyncio.new_event_loop()
-    Thread(target=loop.run_forever, name="llm", daemon=True).start()
-    return loop
-
-
-def run_async(coroutine: Coroutine[Any, Any, Answer]) -> Answer:
-    future = asyncio.run_coroutine_threadsafe(coroutine, _event_loop())
-    try:
-        return future.result(ANSWER_TIMEOUT_SECONDS)
-    except TimeoutError:
-        future.cancel()
-        raise AssistantError("The answer took too long. Try a simpler question.") from None
+def get_client() -> ApiClient:
+    settings = bootstrap()
+    return ApiClient.connect(settings.api_url, settings.api_key)
 
 
 def plain(text: str) -> str:
@@ -83,22 +64,19 @@ def show_article(article: Article) -> None:
         st.markdown(plain(article.text))
 
 
-def show_sentiment_by_coin(articles: list[Article]) -> None:
-    counts = Counter((coin, a.sentiment) for a in articles for coin in a.coins)
-    leaning: Counter[str] = Counter()
-    for (coin, sentiment), count in counts.items():
-        if sentiment in ("bullish", "bearish"):
-            leaning[coin] += count
-    coins = [coin for coin, _ in leaning.most_common(CHART_COINS)]
-    if not coins:
+def show_sentiment_by_coin(overview: Overview) -> None:
+    leaning = [c for c in overview.coins if c.bullish or c.bearish]
+    leaning.sort(key=lambda c: c.bullish + c.bearish, reverse=True)
+    shown = leaning[:CHART_COINS]
+    if not shown:
         return
+    coins = [c.coin for c in shown]
 
-    sides: dict[Sentiment, int] = {"bullish": 1, "bearish": -1}
     rows = [
-        {"Coin": coin, "Sentiment": name.capitalize(), "Articles": count, "position": side * count}
-        for coin in coins
-        for name, side in sides.items()
-        if (count := counts[coin, name])
+        {"Coin": c.coin, "Sentiment": name, "Articles": count, "position": side * count}
+        for c in shown
+        for name, count, side in (("Bullish", c.bullish, 1), ("Bearish", c.bearish, -1))
+        if count
     ]
     theme = "dark" if st.context.theme.type == "dark" else "light"
     base = alt.Chart(alt.InlineData(values=rows)).encode(
@@ -123,17 +101,10 @@ def show_sentiment_by_coin(articles: list[Article]) -> None:
         alt.layer(bars, bullish, bearish).properties(height=30 * len(coins) + 40), width="stretch"
     )
     with st.expander("View as a table"):
-        st.dataframe(
-            [
-                {"Coin": coin, **{name.capitalize(): counts[coin, name] for name in SENTIMENTS}}
-                for coin in coins
-            ],
-            hide_index=True,
-        )
+        st.dataframe([c.model_dump() for c in shown], hide_index=True)
 
 
-def show_last_run(service: NewsService) -> None:
-    report = service.store.last_run()
+def show_last_run(report: RunReport | None) -> None:
     if not report:
         return
     failed = [feed for feed in report.feeds if feed.error]
@@ -148,45 +119,49 @@ def show_last_run(service: NewsService) -> None:
 
 
 def news_page() -> None:
-    service = get_service()
-    service.refresh()
     st.title("Crypto news")
-    show_last_run(service)
+    try:
+        with st.spinner("Loading the news…"):
+            _news(get_client())
+    except ApiError as error:
+        st.error(str(error))
 
-    query = st.text_input("Search", placeholder="For example: stablecoin regulation")
+
+def _news(client: ApiClient) -> None:
+    show_last_run(client.health().last_run)
+
+    query = st.text_input("Search", placeholder="For example: stablecoin regulation", max_chars=200)
     columns = st.columns(4)
-    days = PERIODS[columns[0].selectbox("Published in the last", PERIODS, index=1)]
-    since = datetime.now(UTC) - timedelta(days=days)
-    in_period = service.store.articles(since=since)
-    mentions = Counter(coin for article in in_period for coin in article.coins)
-    coin = columns[1].selectbox(
-        "Coin", [c for c, _ in mentions.most_common()], index=None, placeholder="All"
-    )
-    source = columns[2].selectbox(
-        "Source", sorted({a.source for a in in_period}), index=None, placeholder="All"
-    )
-    sentiment = columns[3].selectbox(
-        "Sentiment", list(SENTIMENTS), index=None, placeholder="All", format_func=str.capitalize
-    )
+    hours = 24 * PERIODS[columns[0].selectbox("Published in the last", PERIODS, index=1)]
+    period = client.overview(hours=hours)
+    filters = {
+        "hours": hours,
+        "coin": columns[1].selectbox(
+            "Coin", [c.coin for c in period.coins], index=None, placeholder="All"
+        ),
+        "source": columns[2].selectbox("Source", period.sources, index=None, placeholder="All"),
+        "sentiment": columns[3].selectbox(
+            "Sentiment", list(SENTIMENTS), index=None, placeholder="All", format_func=str.capitalize
+        ),
+    }
 
+    shown = st.session_state.setdefault("shown", PAGE_SIZE)
     if query.strip():
-        articles = service.engine.search(
-            query, limit=50, since=since, coin=coin, source=source, sentiment=sentiment
-        )
+        articles = client.articles(q=query, limit=SEARCH_RESULTS, **filters)
+        total = len(articles)
     else:
-        articles = service.store.articles(
-            since=since, coin=coin, source=source, sentiment=sentiment
-        )
+        overview = client.overview(**filters)
+        articles = client.articles(limit=min(shown, MAX_LISTED), **filters)
+        total = overview.articles
+        show_sentiment_by_coin(overview)
     if not articles:
         st.info("No articles match. Try a longer period or fewer filters.")
         return
 
-    show_sentiment_by_coin(articles)
-    st.subheader("1 article" if len(articles) == 1 else f"{len(articles)} articles")
-    shown = st.session_state.setdefault("shown", PAGE_SIZE)
+    st.subheader("1 article" if total == 1 else f"{total} articles")
     for article in articles[:shown]:
         show_article(article)
-    if len(articles) > shown and st.button("Show more"):
+    if shown < min(total, MAX_LISTED) and st.button("Show more"):
         st.session_state.shown += PAGE_SIZE
         st.rerun()
 
@@ -208,26 +183,28 @@ def show_answer(answer: Answer) -> None:
 
 
 def ask_page() -> None:
-    service = get_service()
     st.title("Ask the news")
     st.caption(
         "AI answers based on the collected articles. They can be wrong. Not financial advice."
     )
-    if not service.settings.llm_model:
+    client = get_client()
+    try:
+        enabled = client.health().questions_enabled
+    except ApiError as error:
+        st.error(str(error))
+        return
+    if not enabled:
         st.info("Questions are turned off because no language model is configured.")
         return
 
-    history: list[tuple[str, Answer]] = st.session_state.setdefault("history", [])
-    conversation: Conversation = st.session_state.setdefault("conversation", Conversation())
+    history: list[tuple[str, ChatAnswer]] = st.session_state.setdefault("history", [])
+    if history and st.button("New conversation"):
+        history.clear()
     for past_question, answer in history:
         st.chat_message("user").markdown(plain(past_question))
         with st.chat_message("assistant"):
             show_answer(answer)
 
-    limit = service.settings.questions_per_session
-    if len(history) >= limit:
-        st.info(f"This conversation reached its limit of {limit} questions.")
-        return
     question = st.chat_input("Ask about crypto news", max_chars=MAX_QUESTION_LENGTH)
     if not history and not question:
         question = st.pills("Try one of these", EXAMPLES)
@@ -238,8 +215,9 @@ def ask_page() -> None:
     with st.chat_message("assistant"):
         try:
             with st.spinner("Reading the news…"):
-                answer = run_async(service.ask(question, conversation))
-        except AssistantError as error:
+                conversation_id = history[-1][1].conversation_id if history else None
+                answer = client.ask(question, conversation_id)
+        except ApiError as error:
             st.error(str(error))
             return
     history.append((question, answer))

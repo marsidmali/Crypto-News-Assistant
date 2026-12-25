@@ -1,11 +1,11 @@
 """The API and the web app, running on a real database and Pydantic AI's offline test model."""
 
 from collections.abc import Iterator
-from datetime import UTC, date, datetime
+from datetime import UTC, datetime
 from pathlib import Path
 
+import httpx
 import pytest
-import streamlit as st
 from conftest import MakeArticle
 from fastapi.testclient import TestClient
 from pydantic_ai.models import infer_model
@@ -13,9 +13,9 @@ from streamlit.testing.v1 import AppTest
 
 from crypto_news import cli
 from crypto_news.api import app
+from crypto_news.client import ApiClient, ApiError
 from crypto_news.config import bootstrap, get_settings
 from crypto_news.models import ArticleAnalysis, FeedStatus, RunReport
-from crypto_news.service import DailyQuota
 from crypto_news.store import Store
 
 APP = str(Path(__file__).parent.parent / "streamlit_app.py")
@@ -23,18 +23,20 @@ APP = str(Path(__file__).parent.parent / "streamlit_app.py")
 
 @pytest.fixture(autouse=True)
 def environment(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, make_article: MakeArticle
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    store: Store,
+    database_url: str,
+    make_article: MakeArticle,
 ) -> Iterator[None]:
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("DATABASE_PATH", str(tmp_path / "news.db"))
+    monkeypatch.setenv("DATABASE_URL", database_url)
+    monkeypatch.setenv("API_KEY", "")
     monkeypatch.setenv("LLM_MODEL", "test")
     monkeypatch.setenv("EMBEDDINGS_ENABLED", "false")
     monkeypatch.setenv("QUESTIONS_PER_DAY", "2")
-    monkeypatch.delenv("SNAPSHOT_URL", raising=False)
     get_settings.cache_clear()
-    st.cache_resource.clear()
 
-    store = Store(tmp_path / "news.db")
     store.add(
         [
             make_article("a", "Bitcoin [rallies](https://evil.test) to $90,000"),
@@ -53,7 +55,6 @@ def environment(
     )
     yield
     get_settings.cache_clear()
-    st.cache_resource.clear()
 
 
 def test_api_lists_and_searches_articles() -> None:
@@ -70,6 +71,31 @@ def test_api_answers_until_the_daily_limit() -> None:
         codes = [client.post("/ask", json={"question": "Hi"}).status_code for _ in range(3)]
         assert codes == [200, 200, 429]
         assert client.post("/ask", json={"question": ""}).status_code == 422
+
+
+def test_api_continues_a_conversation_up_to_its_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("QUESTIONS_PER_DAY", "10")
+    monkeypatch.setenv("QUESTIONS_PER_CONVERSATION", "2")
+    with TestClient(app) as client:
+        first = client.post("/ask", json={"question": "Hi"}).json()
+        body = {"question": "And?", "conversation_id": first["conversation_id"]}
+        second = client.post("/ask", json=body)
+        assert second.json()["conversation_id"] == first["conversation_id"]
+        assert client.post("/ask", json=body).status_code == 429
+        unknown = {"question": "Hi", "conversation_id": "00000000-0000-0000-0000-000000000000"}
+        assert (
+            client.post("/ask", json=unknown).json()["conversation_id"]
+            != unknown["conversation_id"]
+        )
+
+
+def test_api_key_protects_only_the_questions(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("API_KEY", "secret")
+    with TestClient(app) as client:
+        assert client.get("/articles").status_code == 200
+        assert client.post("/ask", json={"question": "Hi"}).status_code == 401
+        headers = {"X-API-Key": "secret"}
+        assert client.post("/ask", json={"question": "Hi"}, headers=headers).status_code == 200
 
 
 def test_api_reports_that_questions_are_off(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -110,7 +136,16 @@ def test_an_ollama_key_selects_the_cloud(
     assert str(provider.base_url).rstrip("/") == expected
 
 
-def test_news_page_shows_articles_and_neutralises_their_markup() -> None:
+@pytest.fixture
+def web(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Connects the web app's pages to the API without a network."""
+    with TestClient(app) as http:
+        client = ApiClient(http)  # type: ignore[arg-type]
+        monkeypatch.setattr("crypto_news.ui.get_client", lambda: client)
+        yield
+
+
+def test_news_page_shows_articles_and_neutralises_their_markup(web: None) -> None:
     page = AppTest.from_file(APP, default_timeout=30).run()
     assert not page.exception
     text = " ".join(m.value for m in page.markdown)
@@ -119,7 +154,7 @@ def test_news_page_shows_articles_and_neutralises_their_markup() -> None:
     assert "Updated 0 min ago from 1 of 2 sources" in [c.value for c in page.caption]
 
 
-def test_news_page_filters() -> None:
+def test_news_page_filters(web: None) -> None:
     page = AppTest.from_file(APP, default_timeout=30).run()
     page.selectbox[2].select("Decrypt").run()
     assert "1 article" in [s.value for s in page.subheader]
@@ -128,7 +163,7 @@ def test_news_page_filters() -> None:
     assert page.info[0].value.startswith("No articles match")
 
 
-def test_ask_page_answers_and_keeps_the_conversation() -> None:
+def test_ask_page_answers_and_keeps_the_conversation(web: None) -> None:
     def script() -> None:
         from crypto_news.ui import ask_page
 
@@ -144,9 +179,18 @@ def test_ask_page_answers_and_keeps_the_conversation() -> None:
     assert page.error[0].value.startswith("Today's question limit")
 
 
-def test_the_quota_starts_again_each_day() -> None:
-    day = date(2026, 1, 1)
-    quota = DailyQuota(1, today=lambda: day)
-    assert [quota.take(), quota.take()] == [True, False]
-    day = date(2026, 1, 2)
-    assert quota.take()
+def test_pages_explain_an_unreachable_api(monkeypatch: pytest.MonkeyPatch) -> None:
+    def refuse(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("refused")
+
+    client = ApiClient(httpx.Client(base_url="http://api", transport=httpx.MockTransport(refuse)))
+    monkeypatch.setattr("crypto_news.ui.get_client", lambda: client)
+    page = AppTest.from_file(APP, default_timeout=30).run()
+    assert not page.exception
+    assert page.error[0].value.startswith("The news service cannot be reached")
+
+
+def test_a_host_error_page_is_not_shown_to_users() -> None:
+    transport = httpx.MockTransport(lambda _: httpx.Response(503, text="<html>waking up</html>"))
+    with pytest.raises(ApiError, match=r"error \(503\)"):
+        ApiClient(httpx.Client(base_url="http://api", transport=transport)).health()

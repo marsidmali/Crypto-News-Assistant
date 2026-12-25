@@ -11,6 +11,16 @@ jobs:
   check:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: --health-cmd "pg_isready -U postgres" --health-interval 3s --health-retries 20
+    env:
+      TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
@@ -25,9 +35,10 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: docker build --tag crypto-news .
-      - name: The web app starts and reports healthy
+      - name: The database, API and web app start together
         run: |
-          docker run --detach --name ui --publish 8501:8501 crypto-news
-          curl --fail --silent --show-error --retry 20 --retry-delay 2 --retry-all-errors \
-            http://localhost:8501/_stcore/health || { docker logs ui; exit 1; }
+          docker compose up --build --detach db api ui
+          for address in localhost:8000/health localhost:8501/_stcore/health; do
+            curl --fail --silent --show-error --retry 30 --retry-delay 2 --retry-all-errors \
+              "http://$address" || { docker compose logs; exit 1; }
+          done

@@ -1,8 +1,7 @@
-# Collects and analyses the news every three hours, then publishes the database to the `data` branch.
-# The web app downloads it from there.
+# Collects and analyses the news every three hours, and stores it in the PostgreSQL database at the
+# secret DATABASE_URL.
 #
-# The model is the repository variable LLM_MODEL if that is set. Otherwise it is one of Groq's if the
-# secret GROQ_API_KEY exists, and if not, a small one that runs on GitHub's machine. Both are free.
+# A free model runs on GitHub's machine, unless the repository variable LLM_MODEL names another one.
 name: Update news
 
 on:
@@ -15,43 +14,35 @@ concurrency:
   group: update-news
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   update:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     env:
-      LLM_MODEL: ${{ vars.LLM_MODEL || (secrets.GROQ_API_KEY != '' && 'groq:openai/gpt-oss-20b') || 'ollama:gemma4:e4b' }}
-      # Groq's free plan allows 100 requests a day and 8,000 tokens a minute for each model.
-      MAX_ANALYSES_PER_RUN: ${{ vars.LLM_MODEL == '' && secrets.GROQ_API_KEY != '' && 12 || 40 }}
-      MAX_ANALYSES_PER_MINUTE: ${{ vars.LLM_MODEL == '' && secrets.GROQ_API_KEY != '' && 3 || '' }}
-      DATABASE_PATH: data/news.db
+      LLM_MODEL: ${{ vars.LLM_MODEL || 'ollama:gemma4:12b' }}
+      # The free model needs about two minutes per article.
+      MAX_ANALYSIS_MINUTES: 28
       FASTEMBED_CACHE_PATH: .cache/fastembed
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .cache/fastembed
           key: fastembed-${{ hashFiles('crypto_news/search.py') }}
 
-      - name: Restore the previous database
-        run: bash scripts/restore_snapshot.sh
-
       - name: Start the free model
-        if: vars.LLM_MODEL == '' && startsWith(env.LLM_MODEL, 'ollama:')
+        if: vars.LLM_MODEL == ''
         run: bash scripts/start_ollama.sh "$LLM_MODEL"
 
       - name: Collect and analyse
-        run: uv run --locked --no-dev crypto-news ingest
+        run: |
+          [[ -n "$DATABASE_URL" ]] || { echo "::error::Add the secret DATABASE_URL first."; exit 1; }
+          uv run --locked --no-dev crypto-news ingest
         env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-          OLLAMA_API_KEY: ${{ secrets.OLLAMA_API_KEY }}
-          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
-
-      - name: Publish the database
-        run: bash scripts/publish_snapshot.sh
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}

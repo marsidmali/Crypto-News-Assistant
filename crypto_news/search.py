@@ -1,29 +1,23 @@
-"""Hybrid search: keyword (BM25) and meaning (embeddings) rankings, fused and weighted by age."""
+"""Turns texts into embeddings, and searches the store by keyword and meaning together."""
 
 import logging
-from collections import defaultdict
 from collections.abc import Sequence
-from datetime import UTC, datetime
 from functools import cached_property
 from typing import TYPE_CHECKING, Protocol
 
 import numpy as np
 from numpy.typing import NDArray
 
-from crypto_news.models import Article, Sentiment
-from crypto_news.store import Store
+from crypto_news.models import Article
+from crypto_news.store import Filters, Store
 
 if TYPE_CHECKING:
     from fastembed import TextEmbedding
 
 logger = logging.getLogger(__name__)
 
+# Another model needs a migration: the column has a fixed size, and old vectors would not match.
 EMBEDDING_MODEL = "BAAI/bge-small-en-v1.5"
-CANDIDATES = 50
-# The usual constant for reciprocal rank fusion; it stops the first ranks from dominating.
-RRF_K = 60
-# News loses half its weight every week, so a fresh story beats an equally relevant old one.
-HALF_LIFE_DAYS = 7
 
 
 class Embedder(Protocol):
@@ -52,49 +46,19 @@ class SearchEngine:
         self.store = store
         self._embedder = embedder
 
-    def _semantic_ids(self, query: str) -> list[str]:
+    def _embed(self, query: str) -> NDArray[np.float32] | None:
         if self._embedder is None:
-            return []
-        ids, matrix = self.store.embeddings()
-        if not ids:
-            return []
+            return None
         try:
-            vector = self._embedder.embed([query])[0]
+            vector: NDArray[np.float32] = self._embedder.embed([query])[0]
         except Exception:
             # The model is an optional download. Without it, keyword search still works.
             logger.exception("Embedding model unavailable, using keyword search only")
             self._embedder = None
-            return []
-        # The vectors have unit length, so the dot product is the cosine similarity.
-        return [ids[i] for i in np.argsort(matrix @ vector)[::-1]]
+            return None
+        return vector
 
     def search(
-        self,
-        query: str,
-        *,
-        limit: int = 8,
-        since: datetime | None = None,
-        source: str | None = None,
-        sentiment: Sentiment | None = None,
-        coin: str | None = None,
+        self, query: str, filters: Filters | None = None, *, limit: int = 8
     ) -> list[Article]:
-        allowed = {
-            article.id: article
-            for article in self.store.articles(
-                since=since, source=source, sentiment=sentiment, coin=coin
-            )
-        }
-        scores: dict[str, float] = defaultdict(float)
-        for ranking in (self.store.keyword_ids(query), self._semantic_ids(query)):
-            matching = [article_id for article_id in ranking if article_id in allowed]
-            for rank, article_id in enumerate(matching[:CANDIDATES]):
-                scores[article_id] += 1 / (RRF_K + rank)
-
-        now = datetime.now(UTC)
-
-        def weighted(article: Article) -> float:
-            age_days = (now - article.published_at).total_seconds() / 86400
-            return float(scores[article.id] * 0.5 ** (age_days / HALF_LIFE_DAYS))
-
-        found = (allowed[article_id] for article_id in scores)
-        return sorted(found, key=weighted, reverse=True)[:limit]
+        return self.store.search(query, self._embed(query), filters, limit=limit)

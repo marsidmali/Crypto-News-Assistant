@@ -4,131 +4,118 @@
 [![Update news](https://github.com/marsidmali/Crypto-News-Assistant/actions/workflows/update-news.yml/badge.svg)](https://github.com/marsidmali/Crypto-News-Assistant/actions/workflows/update-news.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-Collects crypto news from ten publishers every three hours, has a language model summarise each article and
-judge its sentiment, and answers your questions with links to the articles it used.
-
-- **News page**: search, filter by coin, source and sentiment, and see which coins get good or bad news.
-- **Ask page**: a chat assistant that looks up the collected news and cites it.
-- **JSON API**: the same data and assistant for other programs.
-
-It can run entirely for free, on Groq's free plan or with a small Ollama model on GitHub's machines. It
-also works with OpenAI, Anthropic and Ollama's cloud.
-Without any model it still collects, lists and searches news.
-
-## How it works
+Collects crypto news from ten publishers every three hours, has a language model summarise each
+article and judge its sentiment, and answers questions with links to the articles it used.
 
 ```mermaid
 flowchart LR
-    feeds[RSS feeds] --> job[Scheduled GitHub Actions job]
-    llm[Language model] <--> job
-    job -->|publishes news.db| branch[(data branch)]
-    branch --> ui[Streamlit web app]
-    llm <--> ui
-    ui --> you((You))
+    feeds[10 RSS feeds] --> job[Scheduled job<br>GitHub Actions]
+    gemma[Gemma 4 12B<br>on the same machine] <--> job
+    job --> db[(PostgreSQL<br>+ pgvector)]
+    db <--> api[FastAPI<br>+ AI agent]
+    llm[Hosted LLM] <--> api
+    api <--> ui[Streamlit]
 ```
+
+## What is in it
 
 | Part | Where | What it does |
 |---|---|---|
-| Feeds | `crypto_news/feeds.py` | Reads RSS. A failing source is reported and never stops the others. |
-| Analysis | `crypto_news/analysis.py` | Pydantic AI returns a validated summary, sentiment and coins. |
-| Storage | `crypto_news/store.py` | One SQLite file with a full-text index and embeddings. |
-| Search | `crypto_news/search.py` | Combines keyword and meaning-based results, and prefers fresh news. |
-| Assistant | `crypto_news/assistant.py` | Pydantic AI agent that searches the news and cites it. |
-| Interfaces | `crypto_news/ui.py`, `api.py`, `cli.py` | Streamlit, FastAPI and the command line. |
+| Collection | `feeds.py`, `pipeline.py` | Reads RSS concurrently. A failing source is reported and never stops the others. |
+| Analysis | `analysis.py` | Pydantic AI returns a validated summary, sentiment and coins. |
+| Storage | `store.py`, `migrations/` | PostgreSQL with versioned migrations. |
+| Search | `store.py` | One query fuses full-text and vector search, and favours recent news. |
+| Assistant | `assistant.py` | An agent that searches the news and cites it. Invented citations are removed. |
+| API | `api.py`, `service.py` | FastAPI. Conversations and the daily question limit live in the database. |
+| Web app | `ui.py`, `client.py` | Streamlit. It only talks to the API. |
 
-The database holds short excerpts and summaries, not the publishers' full articles, because it is
-public.
+## Choosing the model
 
-## Run it on your computer
+Seven setups were scored on 12 labelled articles, some of them traps, such as good news full of negative
+words or an instruction hidden in the text. They ran on the machine that does the work: GitHub's free
+runner, with 4 CPUs, 16 GB of memory and no graphics card.
 
-Install [uv](https://docs.astral.sh/uv/getting-started/installation/), then:
+| Model | Sentiment | Coins | Time per real article |
+|---|---|---|---|
+| **Gemma 4 12B** | **11/12** | **12/12** | 112 s |
+| Gemma 4 E4B, thinking | 10/12 | 11/12 | 144 s |
+| Gemma 4 E4B | 9/12 | 12/12 | 61 s |
+| Qwen 3.5 9B | 9/12 | 11/12 | 63 s |
+| Qwen 3.5 9B, thinking | 7/12 | 10/12 | 332 s |
+| Granite 4.1 8B | 7/12 | 10/12 | 116 s |
+| gpt-oss 20B | 3/12 | 6/12 | 67 s |
+
+Twelve articles are enough to rule models out, not to rank close ones. The *Analysis quality* workflow
+repeats the test when the prompt, the output format or a dependency changes, and fails below 10/12.
+*Compare models* repeats the whole table.
+
+## Decisions
+
+- **RSS, not scraping.** The first version read a web page by its generated CSS class names, and broke
+  when the site was rebuilt.
+- **PostgreSQL for everything.** Text, vectors, chats and limits fit in one database. At about a
+  hundred articles a day, a separate vector database would only add work.
+- **No vector index.** Comparing a few thousand vectors exactly takes milliseconds, and an approximate
+  index can miss matches once filters apply.
+- **No publisher's full text is stored.** It is used in memory for the analysis. The database keeps a
+  short excerpt and our own summary.
+- **Article text is untrusted.** The agent can only read. Its links and images are removed, and sources
+  come from the database, not from the model.
+
+## Run it
+
+With Docker:
 
 ```bash
-git clone https://github.com/marsidmali/Crypto-News-Assistant.git
-cd Crypto-News-Assistant
-cp example.env .env                       # then set LLM_MODEL and its key
-uv run crypto-news ingest                 # collect the news once
-uv run streamlit run streamlit_app.py     # open the web app
+cp example.env .env          # choose a model, or leave it empty to only collect news
+docker compose up --build    # http://localhost:8501, and the API at http://localhost:8000/docs
 ```
 
-Other commands:
+Without Docker, install [uv](https://docs.astral.sh/uv/getting-started/installation/) and set
+`DATABASE_URL` in `.env` to a PostgreSQL with pgvector:
 
 ```bash
-uv run crypto-news ask "Any ETF news?"    # ask from the command line
-uv run crypto-news check-feeds            # which sources can be read from here?
-uv run crypto-news ingest --every 60      # keep collecting, every 60 minutes
-uv run uvicorn crypto_news.api:app        # the API, documented at http://localhost:8000/docs
-docker compose up --build                 # collector, web app and API together
+uv run crypto-news ingest                # collect the news once
+uv run uvicorn crypto_news.api:app       # the API
+uv run streamlit run streamlit_app.py    # the web app, in a second terminal
+uv run crypto-news check-feeds           # which news sites can be read from here?
 ```
 
-Company networks often block crypto sites. `check-feeds` then shows errors for most sources. If
-installing fails with a certificate error, set `UV_SYSTEM_CERTS=1`.
+Company networks often block crypto sites. If installing fails with a certificate error, set
+`UV_SYSTEM_CERTS=1`.
 
 ## Put it online for free
 
-**1. Start the scheduled job.** Create a free key at [Groq](https://console.groq.com/keys). In the
-GitHub repository, open *Settings → Secrets and variables → Actions* and add it as a **secret** named
-`GROQ_API_KEY`. Then open *Actions → Update news → Run workflow*. This creates the `data` branch, and
-from then on it runs every three hours.
+1. **Database.** Create a project at [Neon](https://neon.com) and copy its connection string.
+2. **Collection.** In the GitHub repository, under *Settings → Secrets and variables → Actions*, add it
+   as the secret `DATABASE_URL`. Then run *Actions → Update news*. It repeats every three hours.
+3. **API.** Create a key at [OpenRouter](https://openrouter.ai/keys). At [Render](https://render.com),
+   create a *Blueprint* from this repository, and enter the connection string and the key.
+4. **Web app.** At [Streamlit Community Cloud](https://share.streamlit.io), create an app from
+   `streamlit_app.py`, with these secrets. Render shows the values:
 
-Without a key, a small Ollama model runs on GitHub's machine instead. To use any other model, add a
-**variable** `LLM_MODEL`, for example `openai:gpt-6-luna`, and a **secret** with its key.
+   ```toml
+   API_URL = "https://your-api.onrender.com"
+   API_KEY = "the API_KEY that Render generated"
+   ```
 
-**2. Publish the web app.** Sign in to
-[Streamlit Community Cloud](https://share.streamlit.io) with GitHub, choose *Create app*, and select
-this repository, the `main` branch and `streamlit_app.py`. Under *Advanced settings → Secrets*, paste:
-
-```toml
-SNAPSHOT_URL = "https://raw.githubusercontent.com/marsidmali/Crypto-News-Assistant/data/news.db"
-LLM_MODEL = "groq:openai/gpt-oss-120b"
-GROQ_API_KEY = "your Groq key"
-QUESTIONS_PER_DAY = "30"
-```
-
-You get a public `https://….streamlit.app` address.
-
-Good to know:
-
-- **Limits**: Groq's free plan allows [100 requests a day for each model](https://console.groq.com/docs/rate-limits).
-  The job uses one model for about 96 articles a day, and the Ask page uses another for about 30
-  questions. Articles beyond that show the publisher's excerpt.
-- **Cost**: if you use a paid model, anyone with the address can spend your money. The app stops at
-  `QUESTIONS_PER_DAY`, but that count restarts with the app, so also set a spending limit at the
-  provider.
-- **Sleep**: Streamlit puts an app to sleep after 12 hours without visitors. The next visitor wakes it.
-- **Pauses**: GitHub turns off scheduled jobs in public repositories after 60 days without activity,
-  and may delay them when busy. You can turn the job on again on the *Actions* page.
-
-## Put it on a server
-
-`docker compose up -d --build` runs everything on one machine, such as an AWS Lightsail or EC2
-instance. It collects by itself, so it needs no GitHub job and no `SNAPSHOT_URL`. Put a reverse proxy
-with HTTPS in front of port 8501. The API is only reachable from the machine itself, because it has
-no login.
-
-## Settings
-
-Settings are environment variables. [`example.env`](example.env) lists them all.
+The free API sleeps after 15 minutes without visitors and needs about a minute to wake up. GitHub turns
+off scheduled jobs after 60 days without activity in the repository.
 
 ## Development
 
 ```bash
-uv run pytest
+uv run pytest        # starts a real PostgreSQL by itself, and needs no key
 uv run ruff check . && uv run ruff format --check .
 uv run mypy
 ```
 
-The tests need no network and no API key. What they cannot cover, the *Live check* workflow does: on
-every push to a branch it reads all the real feeds, and has a real model analyse six articles and answer
-a question.
-
-The *Compare models* workflow scores the free models on the labelled articles in `evals/`, and shows how
-many real articles each one can analyse in the 15 minutes a run allows.
+Settings are environment variables, listed in [`example.env`](example.env).
 
 ## Disclaimer
 
-The summaries and answers are written by a language model and can be wrong. This is a research tool,
-not financial advice.
+Summaries and answers are written by language models and can be wrong. This is a research tool, not
+financial advice.
 
 ## License
 

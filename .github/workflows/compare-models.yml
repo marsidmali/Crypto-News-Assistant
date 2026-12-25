@@ -1,21 +1,9 @@
 # Compares free models on GitHub's own machine, where the scheduled job runs them.
-# Runs when the analysis or its test articles change. Results are annotations on the run's page.
+# Start it by hand. Results are annotations on the run's page.
 name: Compare models
 
 on:
-  push:
-    branches-ignore: [main]
-    paths:
-      - .github/workflows/compare-models.yml
-      - crypto_news/analysis.py
-      - crypto_news/models.py
-      - evals/**
-      - scripts/start_ollama.sh
   workflow_dispatch:
-
-concurrency:
-  group: compare-models-${{ github.ref }}
-  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -56,22 +44,3 @@ jobs:
           free --mebi | awk 'NR==2 {print "Memory: " $3 " MB used, " $7 " MB available"}' | tee --append score.txt
       - if: always()
         run: bash scripts/annotate.sh "${{ matrix.model }} ${{ matrix.think }}" score.txt
-
-  groq:
-    name: Groq
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    env:
-      GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
-      PYTHONUNBUFFERED: 1
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-      - run: uv sync --locked --no-dev
-      - name: Score
-        if: env.GROQ_API_KEY != ''
-        run: |
-          for model in openai/gpt-oss-120b openai/gpt-oss-20b qwen/qwen3.8-27b; do
-            uv run --no-sync python evals/score_model.py "groq:$model" 2>&1 | tee score.txt
-            bash scripts/annotate.sh "Groq $model" score.txt
-          done

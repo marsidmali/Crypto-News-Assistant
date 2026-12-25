@@ -17,15 +17,15 @@ class Settings(BaseSettings):
     # GitHub Actions passes unset variables as "", which must mean "use the default".
     model_config = SettingsConfigDict(env_ignore_empty=True, extra="ignore")
 
-    database_path: Path = Path("data/news.db")
-    snapshot_url: str | None = None
-    snapshot_refresh_seconds: int = Field(default=600, ge=30)
+    database_url: str = "postgresql://postgres:postgres@localhost:5432/postgres"
+    api_url: str = "http://localhost:8000"
+    api_key: str | None = None
 
     llm_model: str | None = None
     max_analyses_per_run: int = Field(default=40, ge=0)
     max_analysis_minutes: float = Field(default=15, gt=0)
     max_analyses_per_minute: float | None = Field(default=None, gt=0)
-    questions_per_session: int = Field(default=10, ge=1)
+    questions_per_conversation: int = Field(default=10, ge=1)
     questions_per_day: int = Field(default=200, ge=1)
 
     embeddings_enabled: bool = True

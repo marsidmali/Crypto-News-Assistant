@@ -1,219 +1,300 @@
-"""SQLite storage: articles, their full-text index and embeddings, and the last run's report.
+"""PostgreSQL storage: articles with their search indexes, run reports, chats and the quota."""
 
-One file holds everything, so the scheduled job can publish it and the web app can download it.
-"""
-
-import json
-import sqlite3
-from collections.abc import Iterable, Iterator, Sequence
-from contextlib import closing, contextmanager
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
+from importlib.resources import files
+from typing import Any, LiteralString, cast
+from uuid import UUID
 
 import numpy as np
+import psycopg
 from numpy.typing import NDArray
+from psycopg.rows import dict_row
+from psycopg_pool import ConnectionPool
+from pydantic import BaseModel
 
 from crypto_news.models import Article, ArticleAnalysis, RunReport, Sentiment
 
-# Raise this when the tables or the embedding model change. Old files are then refused, and since
-# they only hold a few weeks of news, deleting them is the upgrade path.
-SCHEMA_VERSION = 1
+_COLUMNS: LiteralString = "id, url, title, source, published_at, excerpt, summary, sentiment, coins"
+# Any fixed number works. It makes processes that start together migrate one after the other.
+_MIGRATION_LOCK = 7_203_115
+CONVERSATION_LIFETIME = timedelta(days=1)
 
-# Safe to run from several processes at once, as when all containers start on an empty volume.
-_SCHEMA = f"""
-BEGIN EXCLUSIVE;
-CREATE TABLE IF NOT EXISTS articles (
-    rowid INTEGER PRIMARY KEY,
-    id TEXT NOT NULL UNIQUE,
-    url TEXT NOT NULL,
-    title TEXT NOT NULL,
-    source TEXT NOT NULL,
-    published_at INTEGER NOT NULL,
-    excerpt TEXT NOT NULL,
-    summary TEXT,
-    sentiment TEXT,
-    coins TEXT NOT NULL DEFAULT '[]',
-    embedding BLOB
-);
-CREATE INDEX IF NOT EXISTS articles_published_at ON articles (published_at);
+# How many matches of each kind take part in the ranking.
+_CANDIDATES = 50
+# The usual constant for reciprocal rank fusion; it stops the first ranks from dominating.
+_RRF_K = 60
+# News loses half its weight every week, so a fresh story beats an equally relevant old one.
+_HALF_LIFE_DAYS = 7
 
-CREATE VIRTUAL TABLE IF NOT EXISTS articles_fts USING fts5 (
-    title, excerpt, summary, coins,
-    content = 'articles', content_rowid = 'rowid', tokenize = 'porter unicode61'
-);
-CREATE TRIGGER IF NOT EXISTS articles_insert AFTER INSERT ON articles BEGIN
-    INSERT INTO articles_fts (rowid, title, excerpt, summary, coins)
-    VALUES (new.rowid, new.title, new.excerpt, new.summary, new.coins);
-END;
-CREATE TRIGGER IF NOT EXISTS articles_delete AFTER DELETE ON articles BEGIN
-    INSERT INTO articles_fts (articles_fts, rowid, title, excerpt, summary, coins)
-    VALUES ('delete', old.rowid, old.title, old.excerpt, old.summary, old.coins);
-END;
-CREATE TRIGGER IF NOT EXISTS articles_update
-AFTER UPDATE OF title, excerpt, summary, coins ON articles BEGIN
-    INSERT INTO articles_fts (articles_fts, rowid, title, excerpt, summary, coins)
-    VALUES ('delete', old.rowid, old.title, old.excerpt, old.summary, old.coins);
-    INSERT INTO articles_fts (rowid, title, excerpt, summary, coins)
-    VALUES (new.rowid, new.title, new.excerpt, new.summary, new.coins);
-END;
-
-CREATE TABLE IF NOT EXISTS last_run (
-    id INTEGER PRIMARY KEY CHECK (id = 1), report TEXT NOT NULL
-);
-PRAGMA user_version = {SCHEMA_VERSION};
-COMMIT;
-"""  # noqa: S608
-
-_COLUMNS = "id, url, title, source, published_at, excerpt, summary, sentiment, coins"
+_SEARCH: LiteralString = """
+WITH filtered AS MATERIALIZED (
+    SELECT * FROM articles WHERE {conditions}
+),
+by_keyword AS (
+    SELECT id, row_number() OVER (ORDER BY ts_rank_cd(search, query) DESC, id) AS position
+    FROM filtered, websearch_to_tsquery('english', %(words)s) AS query
+    WHERE search @@ query
+    ORDER BY position LIMIT %(candidates)s
+),
+by_meaning AS (
+    SELECT id, row_number() OVER (ORDER BY embedding <=> %(vector)s::vector, id) AS position
+    FROM filtered
+    WHERE embedding IS NOT NULL AND %(vector)s::text IS NOT NULL
+    ORDER BY position LIMIT %(candidates)s
+),
+scored AS (
+    SELECT id, sum(1.0 / (%(k)s + position)) AS score
+    FROM (SELECT * FROM by_keyword UNION ALL SELECT * FROM by_meaning) AS matches
+    GROUP BY id
+)
+SELECT {columns} FROM filtered JOIN scored USING (id)
+ORDER BY score * 0.5 ^ (
+    extract(epoch FROM now() - published_at)::float8 / 86400 / %(half_life)s
+) DESC
+LIMIT %(limit)s
+"""
 
 
-class SchemaMismatchError(RuntimeError):
-    """The database file was written by an incompatible version of this project."""
+class CoinSentiment(BaseModel):
+    coin: str
+    bullish: int
+    neutral: int
+    bearish: int
 
 
-def _to_article(row: sqlite3.Row) -> Article:
-    values = {column: row[column] for column in _COLUMNS.split(", ")}
-    values["published_at"] = datetime.fromtimestamp(row["published_at"], UTC)
-    values["coins"] = json.loads(row["coins"])
-    return Article(**values)
+class Overview(BaseModel):
+    """Counts over every article that matches the filters, however many are listed."""
+
+    articles: int
+    sources: list[str]
+    coins: list[CoinSentiment]
 
 
-def schema_version(path: Path) -> int:
-    """Read a file's schema version. 0 means empty; raises DatabaseError if it is not SQLite."""
-    with closing(sqlite3.connect(path)) as connection:
-        return int(connection.execute("PRAGMA user_version").fetchone()[0])
+@dataclass(frozen=True)
+class Filters:
+    since: datetime | None = None
+    source: str | None = None
+    sentiment: Sentiment | None = None
+    coin: str | None = None
+
+    def sql(self) -> tuple[LiteralString, dict[str, Any]]:
+        conditions: list[LiteralString] = ["true"]
+        values: dict[str, Any] = {}
+        if self.since:
+            conditions.append("published_at >= %(since)s")
+            values["since"] = self.since
+        if self.source:
+            conditions.append("source = %(source)s")
+            values["source"] = self.source
+        if self.sentiment:
+            conditions.append("sentiment = %(sentiment)s")
+            values["sentiment"] = self.sentiment
+        if self.coin:
+            conditions.append("coins @> ARRAY[%(coin)s]::text[]")
+            values["coin"] = self.coin.upper()
+        return " AND ".join(conditions), values
+
+
+@dataclass(frozen=True)
+class StoredConversation:
+    questions: int
+    messages: str
+    articles: str
+
+
+def _vector(values: NDArray[np.float32]) -> str:
+    return "[" + ",".join(str(float(value)) for value in values) + "]"
 
 
 class Store:
-    def __init__(self, path: Path) -> None:
-        self.path = path
-        path.parent.mkdir(parents=True, exist_ok=True)
-        version = schema_version(path)
-        if version == 0:
-            with closing(sqlite3.connect(path, timeout=15)) as connection:
-                connection.executescript(_SCHEMA)
-        elif version != SCHEMA_VERSION:
-            raise SchemaMismatchError(
-                f"{path} has schema version {version}, expected {SCHEMA_VERSION}. "
-                "Delete it to start with an empty database."
-            )
+    def __init__(self, url: str) -> None:
+        self._url = url
+        # No connection is kept when idle, so that a serverless database can go to sleep. Each one
+        # is checked before use, since such a database also closes connections by itself.
+        self._pool = ConnectionPool(
+            url,
+            min_size=0,
+            max_size=5,
+            max_idle=60,
+            check=ConnectionPool.check_connection,
+            kwargs={"row_factory": dict_row, "prepare_threshold": None},
+            open=False,
+        )
 
-    @contextmanager
-    def _connect(self) -> Iterator[sqlite3.Connection]:
-        # A connection per operation: safe across threads, and it never keeps the file open,
-        # which would stop a newer snapshot from replacing it on Windows.
-        with closing(sqlite3.connect(self.path, timeout=15)) as connection, connection:
-            connection.row_factory = sqlite3.Row
-            yield connection
+    def open(self) -> "Store":
+        self._pool.open()
+        return self
+
+    def close(self) -> None:
+        self._pool.close()
+
+    def __enter__(self) -> "Store":
+        return self.open()
+
+    def __exit__(self, *_: object) -> None:
+        self.close()
+
+    def _rows(self, query: LiteralString, values: Any = None) -> list[dict[str, Any]]:
+        with self._pool.connection() as connection:
+            cursor = connection.execute(query, values)
+            return cast(list[dict[str, Any]], cursor.fetchall() if cursor.description else [])
+
+    def migrate(self) -> list[str]:
+        """Apply the migrations that this database does not have yet, and return their names."""
+        applied = []
+        folder = files("crypto_news") / "migrations"
+        with psycopg.connect(self._url) as connection:
+            connection.execute("SELECT pg_advisory_xact_lock(%s)", (_MIGRATION_LOCK,))
+            connection.execute(
+                "CREATE TABLE IF NOT EXISTS schema_migrations "
+                "(name text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())"
+            )
+            known = {row[0] for row in connection.execute("SELECT name FROM schema_migrations")}
+            for file in sorted(folder.iterdir(), key=lambda file: file.name):
+                if file.name.endswith(".sql") and file.name not in known:
+                    connection.execute(file.read_bytes())
+                    connection.execute(
+                        "INSERT INTO schema_migrations (name) VALUES (%s)", (file.name,)
+                    )
+                    applied.append(file.name)
+        return applied
 
     def add(self, articles: Iterable[Article]) -> int:
         """Insert articles that are not stored yet and return how many were new."""
-        rows = [
-            (a.id, a.url, a.title, a.source, int(a.published_at.timestamp()), a.excerpt)
-            for a in articles
-        ]
-        with self._connect() as connection:
-            before = connection.execute("SELECT count(*) FROM articles").fetchone()[0]
-            connection.executemany(
-                "INSERT OR IGNORE INTO articles (id, url, title, source, published_at, excerpt) "
-                "VALUES (?, ?, ?, ?, ?, ?)",
+        rows = [(a.id, a.url, a.title, a.source, a.published_at, a.excerpt) for a in articles]
+        with self._pool.connection() as connection, connection.cursor() as cursor:
+            cursor.executemany(
+                "INSERT INTO articles (id, url, title, source, published_at, excerpt) "
+                "VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (id) DO NOTHING",
                 rows,
             )
-            after = connection.execute("SELECT count(*) FROM articles").fetchone()[0]
-        return int(after - before)
+            return max(cursor.rowcount, 0)
 
     def analysed_ids(self) -> set[str]:
-        with self._connect() as connection:
-            rows = connection.execute("SELECT id FROM articles WHERE summary IS NOT NULL")
-            return {row["id"] for row in rows}
+        rows = self._rows("SELECT id FROM articles WHERE summary IS NOT NULL")
+        return {row["id"] for row in rows}
 
     def save_analysis(self, article_id: str, analysis: ArticleAnalysis) -> None:
         """Store an analysis. Clears the embedding, which was made from the older text."""
-        with self._connect() as connection:
-            connection.execute(
-                "UPDATE articles SET summary = ?, sentiment = ?, coins = ?, embedding = NULL "
-                "WHERE id = ?",
-                (analysis.summary, analysis.sentiment, json.dumps(analysis.coins), article_id),
-            )
+        self._rows(
+            "UPDATE articles SET summary = %s, sentiment = %s, coins = %s, embedding = NULL "
+            "WHERE id = %s",
+            (analysis.summary, analysis.sentiment, analysis.coins, article_id),
+        )
 
     def without_embedding(self) -> list[Article]:
-        with self._connect() as connection:
-            rows = connection.execute(
-                f"SELECT {_COLUMNS} FROM articles WHERE embedding IS NULL"  # noqa: S608
-            )
-            return [_to_article(row) for row in rows]
+        rows = self._rows("SELECT " + _COLUMNS + " FROM articles WHERE embedding IS NULL")
+        return [Article(**row) for row in rows]
 
     def save_embeddings(self, ids: Sequence[str], vectors: NDArray[np.float32]) -> None:
-        with self._connect() as connection:
-            connection.executemany(
-                "UPDATE articles SET embedding = ? WHERE id = ?",
-                [(v.astype(np.float32).tobytes(), i) for i, v in zip(ids, vectors, strict=True)],
+        with self._pool.connection() as connection, connection.cursor() as cursor:
+            cursor.executemany(
+                "UPDATE articles SET embedding = %s::vector WHERE id = %s",
+                [(_vector(v), i) for i, v in zip(ids, vectors, strict=True)],
             )
 
-    def embeddings(self) -> tuple[list[str], NDArray[np.float32]]:
-        with self._connect() as connection:
-            rows = connection.execute(
-                "SELECT id, embedding FROM articles WHERE embedding IS NOT NULL"
-            ).fetchall()
-        if not rows:
-            return [], np.empty((0, 0), dtype=np.float32)
-        matrix = np.frombuffer(b"".join(row["embedding"] for row in rows), dtype=np.float32)
-        return [row["id"] for row in rows], matrix.reshape(len(rows), -1)
-
-    def keyword_ids(self, query: str) -> list[str]:
-        """Ids of the articles matching any word of the query, best match first (BM25)."""
-        words = "".join(c if c.isalnum() else " " for c in query).split()
-        if not words:
-            return []
-        with self._connect() as connection:
-            rows = connection.execute(
-                "SELECT a.id FROM articles_fts JOIN articles a ON a.rowid = articles_fts.rowid "
-                "WHERE articles_fts MATCH ? ORDER BY bm25(articles_fts, 3, 1, 1, 2)",
-                (" OR ".join(f'"{word}"' for word in words),),
-            )
-            return [row["id"] for row in rows]
-
-    def articles(
-        self,
-        *,
-        since: datetime | None = None,
-        source: str | None = None,
-        sentiment: Sentiment | None = None,
-        coin: str | None = None,
-        limit: int | None = None,
-    ) -> list[Article]:
+    def articles(self, filters: Filters | None = None, *, limit: int = 1000) -> list[Article]:
         """Articles matching every given filter, newest first."""
-        conditions = {
-            "published_at >= ?": int(since.timestamp()) if since else None,
-            "source = ?": source,
-            "sentiment = ?": sentiment,
-            "EXISTS (SELECT 1 FROM json_each(coins) WHERE value = ?)": coin and coin.upper(),
-        }
-        active = {sql: value for sql, value in conditions.items() if value is not None}
-        where = f"WHERE {' AND '.join(active)}" if active else ""
-        with self._connect() as connection:
-            rows = connection.execute(
-                f"SELECT {_COLUMNS} FROM articles {where} "  # noqa: S608
-                "ORDER BY published_at DESC, id LIMIT ?",
-                (*active.values(), -1 if limit is None else limit),
-            )
-            return [_to_article(row) for row in rows]
+        conditions, values = (filters or Filters()).sql()
+        rows = self._rows(
+            "SELECT " + _COLUMNS + " FROM articles WHERE " + conditions + " "
+            "ORDER BY published_at DESC, id LIMIT %(limit)s",
+            {**values, "limit": limit},
+        )
+        return [Article(**row) for row in rows]
+
+    def search(
+        self,
+        query: str,
+        vector: NDArray[np.float32] | None,
+        filters: Filters | None = None,
+        *,
+        limit: int = 8,
+    ) -> list[Article]:
+        """Fuse the best matches by keyword and by meaning, and favour recent articles."""
+        conditions, values = (filters or Filters()).sql()
+        words = "".join(c if c.isalnum() else " " for c in query).split()
+        rows = self._rows(
+            _SEARCH.format(conditions=conditions, columns=_COLUMNS),
+            {
+                **values,
+                "words": " or ".join(words),
+                "vector": None if vector is None else _vector(vector),
+                "candidates": _CANDIDATES,
+                "k": _RRF_K - 1,  # Positions start at 1.
+                "half_life": _HALF_LIFE_DAYS,
+                "limit": limit,
+            },
+        )
+        return [Article(**row) for row in rows]
+
+    def overview(self, filters: Filters | None = None) -> Overview:
+        conditions, values = (filters or Filters()).sql()
+        totals = self._rows(
+            "SELECT count(*) AS articles, "
+            "coalesce(array_agg(DISTINCT source ORDER BY source), '{}') AS sources "
+            "FROM articles WHERE " + conditions,
+            values,
+        )[0]
+        coins = self._rows(
+            "SELECT coin, count(*) FILTER (WHERE sentiment = 'bullish') AS bullish, "
+            "count(*) FILTER (WHERE sentiment = 'neutral') AS neutral, "
+            "count(*) FILTER (WHERE sentiment = 'bearish') AS bearish "
+            "FROM articles, unnest(coins) AS coin WHERE " + conditions + " "
+            "GROUP BY coin ORDER BY count(*) DESC, coin",
+            values,
+        )
+        return Overview(**totals, coins=[CoinSentiment(**row) for row in coins])
 
     def prune(self, retention_days: int) -> int:
-        cutoff = datetime.now(UTC) - timedelta(days=retention_days)
-        with self._connect() as connection:
-            return connection.execute(
-                "DELETE FROM articles WHERE published_at < ?", (int(cutoff.timestamp()),)
-            ).rowcount
+        """Delete old articles, reports and chats, and return how many articles that were."""
+        now = datetime.now(UTC)
+        cutoff = now - timedelta(days=retention_days)
+        self._rows("DELETE FROM runs WHERE finished_at < %s", (cutoff,))
+        self._rows(
+            "DELETE FROM conversations WHERE updated_at < %s", (now - CONVERSATION_LIFETIME,)
+        )
+        return len(
+            self._rows("DELETE FROM articles WHERE published_at < %s RETURNING 1", (cutoff,))
+        )
 
     def save_run(self, report: RunReport) -> None:
-        with self._connect() as connection:
-            connection.execute(
-                "INSERT OR REPLACE INTO last_run (id, report) VALUES (1, ?)",
-                (report.model_dump_json(),),
-            )
+        self._rows(
+            "INSERT INTO runs (finished_at, report) VALUES (%s, %s::jsonb)",
+            (report.finished_at, report.model_dump_json()),
+        )
 
     def last_run(self) -> RunReport | None:
-        with self._connect() as connection:
-            row = connection.execute("SELECT report FROM last_run").fetchone()
-        return RunReport.model_validate_json(row["report"]) if row else None
+        rows = self._rows("SELECT report FROM runs ORDER BY finished_at DESC LIMIT 1")
+        return RunReport.model_validate(rows[0]["report"]) if rows else None
+
+    def take_question(self, day_limit: int) -> bool:
+        """Count one question against today's limit. False if the limit is used up."""
+        return bool(
+            self._rows(
+                "INSERT INTO daily_questions AS d (day, used) "
+                "VALUES ((now() AT TIME ZONE 'UTC')::date, 1) "
+                "ON CONFLICT (day) DO UPDATE SET used = d.used + 1 WHERE d.used < %s "
+                "RETURNING used",
+                (day_limit,),
+            )
+        )
+
+    def conversation(self, id: UUID) -> StoredConversation | None:
+        rows = self._rows(
+            "SELECT questions, messages::text AS messages, articles::text AS articles "
+            "FROM conversations WHERE id = %s",
+            (id,),
+        )
+        return StoredConversation(**rows[0]) if rows else None
+
+    def save_conversation(self, id: UUID, conversation: StoredConversation) -> None:
+        self._rows(
+            "INSERT INTO conversations (id, questions, messages, articles) "
+            "VALUES (%s, %s, %s::jsonb, %s::jsonb) "
+            "ON CONFLICT (id) DO UPDATE SET questions = excluded.questions, "
+            "messages = excluded.messages, articles = excluded.articles, updated_at = now()",
+            (id, conversation.questions, conversation.messages, conversation.articles),
+        )

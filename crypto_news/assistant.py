@@ -14,6 +14,7 @@ from pydantic_ai.usage import UsageLimits
 
 from crypto_news.models import Article, Sentiment
 from crypto_news.search import SearchEngine
+from crypto_news.store import Filters
 
 logger = logging.getLogger(__name__)
 
@@ -122,7 +123,7 @@ def search_news(
         max_age_days: Only return articles published in this many days.
     """
     since = datetime.now(UTC) - timedelta(days=min(max(max_age_days, 1), 365))
-    return _findings(ctx, ctx.deps.engine.search(query, coin=coin, since=since))
+    return _findings(ctx, ctx.deps.engine.search(query, Filters(since=since, coin=coin)))
 
 
 @_assistant.tool
@@ -140,8 +141,8 @@ def latest_news(
         hours: Only return articles published in this many hours.
     """
     since = datetime.now(UTC) - timedelta(hours=min(max(hours, 1), 24 * 365))
-    articles = ctx.deps.engine.store.articles(since=since, coin=coin, sentiment=sentiment, limit=10)
-    return _findings(ctx, articles)
+    filters = Filters(since=since, coin=coin, sentiment=sentiment)
+    return _findings(ctx, ctx.deps.engine.store.articles(filters, limit=10))
 
 
 @_assistant.output_validator
