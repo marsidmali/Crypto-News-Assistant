@@ -14,7 +14,6 @@ from crypto_news.config import Settings, get_settings
 from crypto_news.models import (
     ArticleAnalysis,
     Briefing,
-    Coin,
     FeedStatus,
     FetchedArticle,
     RunReport,
@@ -47,10 +46,6 @@ class Analyst:
         return ArticleAnalysis(summary=f"About {article.id}", sentiment="bullish", coins=["BTC"])
 
 
-def no_coins() -> list[Coin]:
-    return []
-
-
 async def no_briefing(stories: list[Story], model: str) -> None:
     return None
 
@@ -66,7 +61,6 @@ def collect(
             fetch=fetch,
             analyse=analyse,
             brief=brief,
-            fetch_coins=no_coins,
             embedder=embedder,
         )
     )
@@ -180,7 +174,6 @@ def test_a_failing_embedding_model_does_not_fail_the_run(
             store,
             fetch=fetch,
             analyse=Analyst(),
-            fetch_coins=no_coins,
             embedder=BrokenEmbedder(),
         )
     )
@@ -208,7 +201,6 @@ def test_the_command_reports_failure_to_the_scheduler(
             store,
             fetch=fetch,
             analyse=Analyst(),
-            fetch_coins=no_coins,
             embedder=TopicEmbedder(),
         )
 

@@ -3,8 +3,10 @@
 import re
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
+from decimal import Decimal
 from html import escape
-from urllib.parse import quote
+from importlib.resources import files
+from urllib.parse import quote as percent_encode
 
 import altair as alt
 
@@ -16,7 +18,8 @@ from crypto_news.api import ChatAnswer
 from crypto_news.assistant import MAX_QUESTION_LENGTH, Answer
 from crypto_news.client import ApiClient, ApiError
 from crypto_news.config import bootstrap
-from crypto_news.models import Briefing, Coin, RunReport, Sentiment, Story
+from crypto_news.market import Quote
+from crypto_news.models import Briefing, RunReport, Sentiment, Story
 from crypto_news.store import DaySentiment, Overview
 
 PERIODS = {"24 hours": 1, "3 days": 3, "7 days": 7, "14 days": 14}
@@ -36,6 +39,14 @@ EXAMPLES = (
     "What were the biggest stories today?",
     "What is the latest on Bitcoin ETFs?",
     "Were there any hacks or exploits this week?",
+)
+
+
+_market_strip = st.components.v2.component(
+    "market_strip",
+    html='<div class="market"><div class="track"></div></div>',
+    js=(files("crypto_news") / "market.js").read_text(encoding="utf-8"),
+    isolate_styles=False,
 )
 
 
@@ -70,7 +81,7 @@ def icon(url: str | None) -> str:
 def format_price(price: float) -> str:
     if price >= 1000:
         return f"${price:,.0f}"
-    return f"${price:.2f}" if price >= 1 else f"${price:.4g}"
+    return f"${price:.2f}" if price >= 1 else f"${Decimal(f'{price:.4g}'):f}"
 
 
 def sparkline(values: Sequence[float], color: str) -> str:
@@ -86,34 +97,58 @@ def sparkline(values: Sequence[float], color: str) -> str:
         f'<polyline points="{points}" fill="none" stroke="{color}" stroke-width="2" '
         'vector-effect="non-scaling-stroke"/></svg>'
     )
-    return f"data:image/svg+xml,{quote(svg)}"
+    return f"data:image/svg+xml,{percent_encode(svg)}"
 
 
-def quote_card(coin: Coin, price: float, change: float, day: Sequence[float]) -> str:
-    rising = change >= 0
-    chart = sparkline(day, BULLISH_COLOR if rising else BEARISH_COLOR)
+def quote_card(quote: Quote) -> str:
+    rising = quote.change_percent >= 0
+    change = f"{'▲' if rising else '▼'} {abs(quote.change_percent):.2f}%"
+    chart = sparkline(quote.day, BULLISH_COLOR if rising else BEARISH_COLOR)
     return (
         f'<div class="quote {"up" if rising else "down"}">'
-        f"<div>{icon(coin.icon)}<b>{escape(coin.symbol)}</b>"
-        f'<span class="change">{"▲" if rising else "▼"} {abs(change):.2f}%</span></div>'
-        f'<div class="price">{format_price(price)}</div>'
-        f'<img class="day" src="{chart}" alt="{escape(coin.name)}, last 24 hours"></div>'
+        f'<div>{icon(quote.logo)}<b>{escape(quote.symbol)}</b><span class="change">{change}</span>'
+        f'</div><div class="price">{format_price(quote.price)}</div>'
+        f'<img class="day" src="{chart}" alt="{escape(quote.symbol)}, last 24 hours" '
+        'draggable="false"></div>'
     )
 
 
 @st.fragment(run_every=60)
 def show_market(client: ApiClient) -> None:
     try:
-        quotes = client.market()
+        quotes, coins = client.market(), client.market_coins()
     except ApiError:
         return
-    if quotes:
-        cards = "".join(quote_card(q.coin, q.price, q.change_percent, q.day) for q in quotes)
-        st.html(f'<div class="market">{cards}</div>')
-        st.caption(
-            "Change and chart over 24 hours. Prices by [Binance](https://www.binance.com), ranking "
-            "and icons by [CoinGecko](https://www.coingecko.com)."
-        )
+    if not quotes:
+        return
+    _market_strip(data={"cards": "".join(quote_card(q) for q in quotes)}, key="market")
+    note, lookup = st.columns([3, 1], vertical_alignment="center")
+    note.caption(
+        f"The {len(quotes)} most traded coins, with their change and chart over 24 hours. "
+        "Data by [Binance](https://www.binance.com)."
+    )
+    symbol = lookup.selectbox(
+        "Look up a coin",
+        sorted(coin.symbol for coin in coins),
+        index=None,
+        placeholder=f"Look up any of {len(coins)} coins",
+        label_visibility="collapsed",
+    )
+    if symbol:
+        try:
+            show_coin(client.market_coin(symbol))
+        except ApiError as error:
+            st.error(str(error))
+
+
+def show_coin(quote: Quote) -> None:
+    facts = {
+        "Lowest in 24 hours": format_price(quote.low),
+        "Highest in 24 hours": format_price(quote.high),
+        "Traded in 24 hours": f"${quote.volume / 1e6:,.1f} million",
+    }
+    rows = "".join(f"<dt>{name}</dt><dd>{value}</dd>" for name, value in facts.items())
+    st.html(f'<div class="coin">{quote_card(quote)}<dl>{rows}</dl></div>')
 
 
 def show_story(story: Story, icons: Mapping[str, str]) -> None:
@@ -279,7 +314,7 @@ def _page(client: ApiClient) -> None:
             st.info("Nothing found. Try other words, a longer period or fewer filters.")
             return
         st.markdown("##### 1 story" if found.total == 1 else f"##### {found.total} stories")
-        icons = {coin.symbol: coin.icon for coin in client.coins()}
+        icons = {coin.symbol: coin.logo for coin in client.market_coins()}
         for story in found.stories:
             show_story(story, icons)
         if shown < min(found.total, MAX_LISTED) and st.button("Show more"):

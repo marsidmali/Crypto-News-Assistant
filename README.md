@@ -15,7 +15,8 @@ models with [Ollama](https://ollama.com), using **Gemma 4 12B** by default.
 - **Search** by words and by meaning, so that "stolen funds" also finds "Coinbase confirms exploit".
 - **Sentiment** by coin and over time.
 - **Chat assistant** that searches the articles and cites them.
-- **Live prices** of the largest coins, with their change and chart over 24 hours.
+- **Live prices** of the 40 most traded coins in a moving strip, and a lookup for hundreds of others, with
+  charts over 24 hours.
 - **JSON API** with interactive documentation.
 - **Four updates a day**, which keep working when a source is down.
 
@@ -43,7 +44,7 @@ of the app reads that file by itself, so none of them needs a model or a key to 
 | Storage | PostgreSQL, pgvector | Articles, embeddings, conversations and usage limits, with versioned migrations |
 | Search | Full-text and vector search | Fuses both rankings in one query, favours recent news, and drops weak matches |
 | Stories | Embeddings | Groups articles about the same event |
-| Market | Binance, CoinGecko | Live prices, and the ranking and icons of the coins. No key needed |
+| Market | Binance public market data | Live prices, charts and logos. No key needed |
 | Assistant | Pydantic AI agent | Searches the news with tools and cites the articles it used |
 | API | FastAPI | Serves the news and the assistant |
 | Web app | Streamlit | Uses the API only |

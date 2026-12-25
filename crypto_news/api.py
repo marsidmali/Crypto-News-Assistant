@@ -18,7 +18,6 @@ from crypto_news.market import Quote
 from crypto_news.models import (
     Article,
     Briefing,
-    Coin,
     RunReport,
     Sentiment,
     Story,
@@ -135,16 +134,24 @@ def briefing(service: Service) -> Briefing | None:
     return service.store.last_briefing(datetime.now(UTC) - BRIEFING_LIFETIME)
 
 
-@app.get("/coins")
-def coins(service: Service) -> list[Coin]:
-    """The largest coins by market capitalisation, with their icons."""
-    return service.store.coins()
-
-
 @app.get("/market")
 def market(service: Service) -> list[Quote]:
-    """Live prices of the largest coins that are not tied to a currency."""
-    return service.market.quotes(service.store.coins())
+    """The most traded coins, with their charts over 24 hours."""
+    return service.market.top()
+
+
+@app.get("/market/coins")
+def market_coins(service: Service) -> list[Quote]:
+    """All coins by trading volume, without charts."""
+    return service.market.coins()
+
+
+@app.get("/market/coins/{symbol}")
+def market_coin(service: Service, symbol: str) -> Quote:
+    quote = service.market.quote(symbol)
+    if not quote:
+        raise HTTPException(404, "There is no current price for this coin.")
+    return quote
 
 
 @app.get("/trend")

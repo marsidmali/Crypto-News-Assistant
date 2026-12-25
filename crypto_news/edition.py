@@ -7,7 +7,7 @@ import httpx
 from pydantic import BaseModel
 
 from crypto_news.config import Settings
-from crypto_news.models import Article, ArticleAnalysis, Coin, RunReport
+from crypto_news.models import Article, ArticleAnalysis, RunReport
 from crypto_news.pipeline import embed_new, ingest
 from crypto_news.search import Embedder
 from crypto_news.store import Filters, Store
@@ -21,7 +21,6 @@ BRIEFING_LIFETIME = timedelta(hours=36)
 class Edition(BaseModel):
     report: RunReport
     articles: list[Article]
-    coins: list[Coin] = []
 
 
 def export_edition(store: Store) -> Edition | None:
@@ -37,7 +36,7 @@ def export_edition(store: Store) -> Edition | None:
     if not report.briefing:
         briefing = store.last_briefing(datetime.now(UTC) - BRIEFING_LIFETIME)
         report = report.model_copy(update={"briefing": briefing})
-    return Edition(report=report, articles=articles, coins=store.coins())
+    return Edition(report=report, articles=articles)
 
 
 def download_edition(url: str, transport: httpx.BaseTransport | None = None) -> Edition:
@@ -59,8 +58,6 @@ def import_edition(store: Store, edition: Edition, retention_days: int) -> int:
     store.add(articles)
     for article in articles:
         store.save_analysis(article.id, ArticleAnalysis.model_validate(article.model_dump()))
-    if edition.coins:
-        store.save_coins(edition.coins)
     last = store.last_run()
     if not last or last.finished_at < edition.report.finished_at:
         store.save_run(edition.report)

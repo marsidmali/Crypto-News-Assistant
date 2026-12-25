@@ -1,4 +1,4 @@
-"""Market data: the largest coins from CoinGecko, and their live prices from Binance."""
+"""Live prices, charts and logos of the coins that Binance trades. Needs no key."""
 
 import logging
 import re
@@ -8,112 +8,131 @@ from concurrent.futures import ThreadPoolExecutor
 from threading import Lock
 
 import httpx
-from pydantic import BaseModel
-
-from crypto_news.models import Coin
+from pydantic import BaseModel, TypeAdapter
 
 logger = logging.getLogger(__name__)
 
-RANKING_URL = "https://api.coingecko.com/api/v3/coins/markets"
-# Binance's address for public market data. It needs no key.
-PRICES_URL = "https://data-api.binance.vision/api/v3/klines"
+# Binance's address for public market data.
+API_URL = "https://data-api.binance.vision/api/v3"
+LOGO_URL = "https://bin.bnbstatic.com/static/assets/logos/{}.png"
 
-QUOTES = 8
-CANDIDATES = 20
-CACHE_SECONDS = 60
-MAX_AGE_SECONDS = 2 * 3600
-DEFAULT_COINS = [
-    Coin(symbol=symbol, name=name, icon="")
-    for symbol, name in (
-        ("BTC", "Bitcoin"),
-        ("ETH", "Ethereum"),
-        ("BNB", "BNB"),
-        ("XRP", "XRP"),
-        ("SOL", "Solana"),
-        ("TRX", "TRON"),
-        ("DOGE", "Dogecoin"),
-        ("ADA", "Cardano"),
-    )
-]
+TOP_COINS = 40
+PRICE_SECONDS = 50  # Less than the minute after which the page asks again.
+CHART_SECONDS = 600
+MAX_AGE_SECONDS = 3600
+
+# Binance also trades stocks as tokens. Their symbols end in B, like those of these coins.
+_COINS_ENDING_IN_B = {"ARB", "BB", "BNB", "CKB", "DGB", "SHIB", "TRB", "YB"}
+
+
+class _Ticker(BaseModel):
+    symbol: str
+    openPrice: float
+    highPrice: float
+    lowPrice: float
+    lastPrice: float
+    quoteVolume: float
+
+
+_TICKERS = TypeAdapter(list[_Ticker])
 
 
 class Quote(BaseModel):
-    coin: Coin
+    symbol: str
+    logo: str
     price: float
     change_percent: float
-    day: list[float]
+    low: float
+    high: float
+    volume: float
+    day: list[float] = []
 
 
-def fetch_coins(transport: httpx.BaseTransport | None = None) -> list[Coin]:
-    """The largest coins by market capitalisation, with their icons."""
-    parameters: dict[str, str | int] = {
-        "vs_currency": "usd",
-        "order": "market_cap_desc",
-        "per_page": 250,
-    }
-    with httpx.Client(timeout=20, transport=transport) as client:
-        response = client.get(RANKING_URL, params=parameters)
-    response.raise_for_status()
-    coins: dict[str, Coin] = {}
-    for item in response.json():
-        symbol, icon = str(item["symbol"]).upper(), str(item["image"])
-        if re.fullmatch(r"[A-Z0-9]{1,10}", symbol) and icon.startswith("https://"):
-            icon = icon.replace("/large/", "/small/")
-            # Of several coins with the same symbol, the largest is meant.
-            coins.setdefault(symbol, Coin(symbol=symbol, name=item["name"], icon=icon))
-    return list(coins.values())
-
-
-def _is_stable(coin: Coin) -> bool:
-    return "USD" in coin.symbol or "EUR" in coin.symbol or coin.symbol == "DAI"
-
-
-def _quote(client: httpx.Client, coin: Coin) -> Quote | None:
-    """The price now and over 24 hours. None if Binance does not trade the coin any more."""
-    parameters: dict[str, str | int] = {
-        "symbol": f"{coin.symbol}USDT",
-        "interval": "30m",
-        "limit": 48,
-    }
-    response = client.get(PRICES_URL, params=parameters)
-    if response.status_code == httpx.codes.BAD_REQUEST:
+def _to_quote(ticker: _Ticker) -> Quote | None:
+    """None if this is not a coin traded against the dollar."""
+    symbol, prices = ticker.symbol.removesuffix("USDT"), (ticker.openPrice, ticker.lowPrice)
+    if symbol == ticker.symbol or not re.fullmatch(r"[A-Z0-9]+", symbol) or min(prices) <= 0:
         return None
-    response.raise_for_status()
-    candles = response.json()
-    # Binance still answers for coins that it delisted, with their last prices.
-    if not candles or time.time() - candles[-1][0] / 1000 > MAX_AGE_SECONDS:
+    stable = abs(ticker.lastPrice - 1) < 0.02 and ticker.highPrice / ticker.lowPrice < 1.01
+    stock = symbol.endswith("B") and symbol not in _COINS_ENDING_IN_B
+    if stable or stock or symbol.startswith("EUR"):
         return None
-    first, day = float(candles[0][1]), [float(candle[4]) for candle in candles]
-    return Quote(coin=coin, price=day[-1], change_percent=100 * (day[-1] / first - 1), day=day)
+    return Quote(
+        symbol=symbol,
+        logo=LOGO_URL.format(symbol),
+        price=ticker.lastPrice,
+        change_percent=100 * (ticker.lastPrice / ticker.openPrice - 1),
+        low=ticker.lowPrice,
+        high=ticker.highPrice,
+        volume=ticker.quoteVolume,
+    )
 
 
 class Market:
-    """Live quotes of the largest coins, shared by all visitors for a minute."""
+    """Quotes that all visitors share, so that their number does not matter to Binance."""
 
     def __init__(self, transport: httpx.BaseTransport | None = None) -> None:
-        self._transport = transport
+        self._client = httpx.Client(timeout=15, transport=transport)
         self._lock = Lock()
-        self._quotes: list[Quote] = []
+        self._quotes: dict[str, Quote] = {}
         self._tried_at = self._updated_at = float("-inf")
+        self._charts: dict[str, tuple[float, list[float]]] = {}
 
-    def quotes(self, coins: Sequence[Coin]) -> list[Quote]:
-        """Empty if no current prices are available."""
+    def coins(self) -> list[Quote]:
+        """All coins, by trading volume over 24 hours. Empty if there are no current prices."""
         with self._lock:
             now = time.monotonic()
-            if now - self._tried_at >= CACHE_SECONDS:
+            if now - self._tried_at >= PRICE_SECONDS:
                 self._tried_at = now
                 try:
-                    self._quotes = self._fetch(coins or DEFAULT_COINS)
+                    self._quotes = self._fetch_quotes()
                     self._updated_at = now
                 except (httpx.HTTPError, ValueError) as error:
                     logger.warning("No market prices: %s", error)
-            return self._quotes if now - self._updated_at < MAX_AGE_SECONDS else []
+            current = now - self._updated_at < MAX_AGE_SECONDS
+            return list(self._quotes.values()) if current else []
 
-    def _fetch(self, coins: Sequence[Coin]) -> list[Quote]:
-        candidates = [coin for coin in coins if not _is_stable(coin)][:CANDIDATES]
-        with (
-            httpx.Client(timeout=10, transport=self._transport) as client,
-            ThreadPoolExecutor(8) as pool,
-        ):
-            quotes = list(pool.map(lambda coin: _quote(client, coin), candidates))
-        return [quote for quote in quotes if quote][:QUOTES]
+    def top(self) -> list[Quote]:
+        """The most traded coins, with their charts."""
+        return self._with_charts(self.coins()[:TOP_COINS])
+
+    def quote(self, symbol: str) -> Quote | None:
+        """One coin with its chart."""
+        found = [quote for quote in self.coins() if quote.symbol == symbol.upper()]
+        return self._with_charts(found)[0] if found else None
+
+    def _fetch_quotes(self) -> dict[str, Quote]:
+        parameters = {"type": "MINI", "symbolStatus": "TRADING"}
+        response = self._client.get(f"{API_URL}/ticker/24hr", params=parameters)
+        response.raise_for_status()
+        tickers = _TICKERS.validate_json(response.content)
+        quotes = [quote for ticker in tickers if (quote := _to_quote(ticker))]
+        quotes.sort(key=lambda quote: quote.volume, reverse=True)
+        return {quote.symbol: quote for quote in quotes}
+
+    def _with_charts(self, quotes: Sequence[Quote]) -> list[Quote]:
+        with ThreadPoolExecutor(8) as pool:
+            charts = list(pool.map(lambda quote: self._chart(quote.symbol), quotes))
+        return [
+            quote.model_copy(update={"day": [*chart, quote.price]})
+            for quote, chart in zip(quotes, charts, strict=True)
+        ]
+
+    def _chart(self, symbol: str) -> list[float]:
+        """The prices of the last 24 hours, half an hour apart. Empty if they are unavailable."""
+        fetched_at, chart = self._charts.get(symbol, (float("-inf"), []))
+        if time.monotonic() - fetched_at < CHART_SECONDS:
+            return chart
+        parameters: dict[str, str | int] = {
+            "symbol": f"{symbol}USDT",
+            "interval": "30m",
+            "limit": 48,
+        }
+        try:
+            response = self._client.get(f"{API_URL}/klines", params=parameters)
+            response.raise_for_status()
+            chart = [float(candle[1]) for candle in response.json()]
+        except (httpx.HTTPError, ValueError) as error:
+            logger.warning("No chart for %s: %s", symbol, error)
+        self._charts[symbol] = (time.monotonic(), chart)
+        return chart

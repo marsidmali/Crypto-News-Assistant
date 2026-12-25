@@ -19,21 +19,25 @@ models.ALLOW_MODEL_REQUESTS = False
 MakeArticle = Callable[..., FetchedArticle]
 
 
-def binance(prices: Mapping[str, Sequence[float]], *, age_hours: float = 0) -> httpx.MockTransport:
-    """Answers like Binance for these coins, with 30 minutes between their prices."""
+def binance(prices: Mapping[str, tuple[float, float]]) -> httpx.MockTransport:
+    """Answers like Binance: (price 24 hours ago, price now) by symbol, the most traded first."""
 
     def respond(request: httpx.Request) -> httpx.Response:
-        values = prices.get(request.url.params["symbol"].removesuffix("USDT"))
-        if not values:
-            return httpx.Response(400, json={"code": -1121, "msg": "Invalid symbol."})
-        end = (datetime.now(UTC) - timedelta(hours=age_hours)).timestamp() * 1000
-        opened = [*values[:1], *values]  # Each candle opens where the one before closed.
-        start = end - 1_800_000 * (len(values) - 1)
-        candles = [
-            [int(start) + 1_800_000 * i, str(opened[i]), "", "", str(close)]
-            for i, close in enumerate(values)
+        if request.url.path.endswith("/klines"):
+            before, now = prices[request.url.params["symbol"].removesuffix("USDT")]
+            return httpx.Response(200, json=[[0, str(before)], [1_800_000, str(now)]])
+        tickers = [
+            {
+                "symbol": f"{symbol}USDT",
+                "openPrice": str(before),
+                "highPrice": str(max(before, now)),
+                "lowPrice": str(min(before, now)),
+                "lastPrice": str(now),
+                "quoteVolume": str(1_000_000 * (len(prices) - place)),
+            }
+            for place, (symbol, (before, now)) in enumerate(prices.items())
         ]
-        return httpx.Response(200, json=candles)
+        return httpx.Response(200, json=[*reversed(tickers), {**tickers[0], "symbol": "ETHBTC"}])
 
     return httpx.MockTransport(respond)
 

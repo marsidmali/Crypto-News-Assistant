@@ -14,7 +14,7 @@ from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
 from pydantic import BaseModel
 
-from crypto_news.models import Article, ArticleAnalysis, Briefing, Coin, RunReport, Sentiment
+from crypto_news.models import Article, ArticleAnalysis, Briefing, RunReport, Sentiment
 
 _COLUMNS: LiteralString = (
     "id, url, title, source, published_at, excerpt, summary, sentiment, coins, story_id"
@@ -342,20 +342,6 @@ class Store:
     def last_run(self) -> RunReport | None:
         rows = self._rows("SELECT report FROM runs ORDER BY finished_at DESC LIMIT 1")
         return RunReport.model_validate(rows[0]["report"]) if rows else None
-
-    def save_coins(self, coins: Sequence[Coin]) -> None:
-        """Replace the list of coins, which is ordered by market capitalisation."""
-        with self._pool.connection() as connection, connection.cursor() as cursor:
-            cursor.execute("DELETE FROM coins")
-            cursor.executemany(
-                "INSERT INTO coins (symbol, name, icon, rank) VALUES (%s, %s, %s, %s)",
-                [(c.symbol, c.name, c.icon, rank) for rank, c in enumerate(coins, start=1)],
-            )
-
-    def coins(self) -> list[Coin]:
-        return [
-            Coin(**row) for row in self._rows("SELECT symbol, name, icon FROM coins ORDER BY rank")
-        ]
 
     def last_briefing(self, since: datetime) -> Briefing | None:
         rows = self._rows(

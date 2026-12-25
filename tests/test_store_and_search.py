@@ -88,7 +88,7 @@ def test_search_accepts_any_text(store: Store, make_article: MakeArticle, query:
 def test_processes_that_start_together_migrate_once(database_url: str) -> None:
     with ThreadPoolExecutor(4) as pool:
         applied = list(pool.map(lambda _: Store(database_url).migrate(), range(4)))
-    assert sorted(len(names) for names in applied) == [0, 0, 0, 3]
+    assert sorted(len(names) for names in applied) == [0, 0, 0, 2]
 
 
 def test_overview_counts_every_match(store: Store, make_article: MakeArticle) -> None:

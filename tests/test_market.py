@@ -3,58 +3,59 @@ import pytest
 from conftest import binance
 
 from crypto_news import market
-from crypto_news.market import Market, fetch_coins
-from crypto_news.models import Coin
-from crypto_news.store import Store
+from crypto_news.market import Market
 
 
-def coins(*symbols: str) -> list[Coin]:
-    return [Coin(symbol=symbol, name=symbol, icon="") for symbol in symbols]
+def test_only_coins_are_listed_by_trading_volume() -> None:
+    prices = {
+        "BTC": (48.0, 50.0),
+        "USDC": (1.0, 1.0002),
+        "NVDAB": (140.0, 139.0),
+        "SHIB": (0.1, 0.09),
+        "EURI": (1.06, 1.07),
+        "ONE": (1.0, 1.01),
+    }
+    coins = Market(binance(prices)).coins()
+    assert [coin.symbol for coin in coins] == ["BTC", "SHIB", "ONE"]
+    assert [round(coin.change_percent, 1) for coin in coins] == [4.2, -10.0, 1.0]
+    assert coins[0].logo.endswith("/BTC.png")
 
 
-def test_quotes_follow_the_ranking_and_skip_stable_and_unknown_coins() -> None:
-    prices = {"BTC": [100, 90, 110], "ETH": [10, 9], "USDC": [1, 1]}
-    quotes = Market(binance(prices)).quotes(coins("BTC", "USDC", "LEO", "ETH"))
-    assert [quote.coin.symbol for quote in quotes] == ["BTC", "ETH"]
-    assert quotes[0].price == 110
-    assert [round(quote.change_percent) for quote in quotes] == [10, -10]
+def test_the_top_coins_and_any_single_one_have_a_chart(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(market, "TOP_COINS", 1)
+    live = Market(binance({"BTC": (48.0, 50.0), "ETH": (10.0, 9.0)}))
+    assert [(quote.symbol, quote.day) for quote in live.top()] == [("BTC", [48, 50, 50])]
+    eth = live.quote("eth")
+    assert eth and (eth.price, eth.low, eth.high, eth.day) == (9, 9, 10, [10, 9, 9])
+    assert live.quote("NOPE") is None
 
 
-def test_the_last_prices_of_a_delisted_coin_are_not_shown() -> None:
-    assert Market(binance({"XMR": [118, 119]}, age_hours=3)).quotes(coins("XMR")) == []
-
-
-def test_prices_are_shared_for_a_minute_and_survive_a_short_failure(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_visitors_share_the_prices_and_old_ones_disappear(monkeypatch: pytest.MonkeyPatch) -> None:
     now, requests, working = 0.0, 0, True
-    answers = binance({"BTC": [1, 2]})
+    answers = binance({"BTC": (48.0, 50.0)})
 
     def respond(request: httpx.Request) -> httpx.Response:
         nonlocal requests
         requests += 1
-        return answers.handler(request) if working else httpx.Response(503)  # type: ignore[return-value]
+        return answers.handle_request(request) if working else httpx.Response(503)
 
     monkeypatch.setattr(market.time, "monotonic", lambda: now)
     live = Market(httpx.MockTransport(respond))
-    assert len(live.quotes(coins("BTC"))) == len(live.quotes(coins("BTC"))) == 1
-    assert requests == 1
-    now, working = 61, False
-    assert len(live.quotes(coins("BTC"))) == 1
-    assert requests == 2
+    for _ in range(3):
+        assert len(live.top()) == 1
+    assert requests == 2  # The prices and one chart.
+    now, working = market.PRICE_SECONDS + 1, False
+    assert len(live.top()) == 1
     now = market.MAX_AGE_SECONDS + 1
-    assert live.quotes(coins("BTC")) == []
+    assert live.top() == []
 
 
-def test_the_largest_coin_of_a_symbol_counts(store: Store) -> None:
-    items = [
-        {"symbol": "btc", "name": "Bitcoin", "image": "https://icons.test/large/1.png"},
-        {"symbol": "btc", "name": "Copy", "image": "https://icons.test/large/2.png"},
-        {"symbol": "bad", "name": "Bad", "image": "javascript:alert(1)"},
-        {"symbol": "币安", "name": "Not a ticker", "image": "https://icons.test/large/3.png"},
-    ]
-    found = fetch_coins(httpx.MockTransport(lambda _: httpx.Response(200, json=items)))
-    assert found == [Coin(symbol="BTC", name="Bitcoin", icon="https://icons.test/small/1.png")]
-    store.save_coins(coins("ETH", "SOL"))
-    store.save_coins(found)
-    assert store.coins() == found
+def test_a_missing_chart_does_not_hide_the_price() -> None:
+    answers = binance({"BTC": (48.0, 50.0)})
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/klines"):
+            raise httpx.ConnectTimeout("too slow")
+        return answers.handle_request(request)
+
+    assert [quote.day for quote in Market(httpx.MockTransport(respond)).top()] == [[50]]

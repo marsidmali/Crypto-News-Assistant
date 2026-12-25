@@ -19,7 +19,6 @@ from crypto_news.market import Market
 from crypto_news.models import (
     ArticleAnalysis,
     Briefing,
-    Coin,
     FeedStatus,
     Link,
     RunReport,
@@ -27,6 +26,7 @@ from crypto_news.models import (
 )
 from crypto_news.store import Store
 
+PRICES = {"BTC": (48, 50), "ETH": (10, 9), "PEPE": (4e-6, 3.9431e-6)}
 APP = str(Path(__file__).parent.parent / "streamlit_app.py")
 
 
@@ -46,9 +46,7 @@ def environment(
     monkeypatch.setenv("EMBEDDINGS_ENABLED", "false")
     monkeypatch.setenv("QUESTIONS_PER_DAY", "2")
     get_settings.cache_clear()
-    monkeypatch.setattr("crypto_news.service.Market", lambda: Market(binance({"BTC": [48, 50]})))
-    icon = "https://icons.test/btc.png"
-    store.save_coins([Coin(symbol="BTC", name="Bitcoin", icon=icon)])
+    monkeypatch.setattr("crypto_news.service.Market", lambda: Market(binance(PRICES)))
 
     store.add(
         [
@@ -77,6 +75,13 @@ def test_api_lists_and_searches_articles() -> None:
         assert [a["id"] for a in client.get("/articles", params={"coin": "btc"}).json()] == ["a"]
         assert [a["id"] for a in client.get("/articles", params={"q": "ethereum"}).json()] == ["b"]
         assert client.get("/articles", params={"limit": 0}).status_code == 422
+
+
+def test_api_serves_the_market() -> None:
+    with TestClient(app) as client:
+        assert [quote["symbol"] for quote in client.get("/market").json()] == [*PRICES]
+        assert client.get("/market/coins/eth").json()["price"] == 9
+        assert client.get("/market/coins/nope").status_code == 404
 
 
 def test_api_answers_until_the_daily_limit() -> None:
@@ -174,7 +179,7 @@ def test_news_page_shows_articles_and_neutralises_their_markup(web: None) -> Non
 
 def test_news_page_filters(web: None) -> None:
     page = AppTest.from_file(APP, default_timeout=30).run()
-    page.selectbox[2].select("Decrypt").run()
+    next(box for box in page.selectbox if box.label == "Source").select("Decrypt").run()
     assert "##### 1 story" in [m.value for m in page.markdown]
     page.text_input[0].input("nothing like this").run()
     assert not page.exception
@@ -201,20 +206,27 @@ def test_news_page_shows_the_briefing_and_every_source(
     assert "##### 2 stories" in text
 
 
-def test_news_page_shows_prices_and_icons(web: None) -> None:
+def test_page_shows_prices_and_logos_and_looks_up_a_coin(web: None) -> None:
     page = AppTest.from_file(APP, default_timeout=30).run()
     assert not page.exception
-    html = " ".join(element.proto.body for element in page.get("html"))
-    assert "$50.00" in html and "▲ 4.17%" in html and "polyline" in html
-    assert html.count('src="https://icons.test/btc.png"') == 2
+    [strip] = page.get("bidi_component")
+    assert all(text in str(strip.proto) for text in ("$50.00", "4.17%", "$0.000003943"))
+    assert "logos/BTC.png" in " ".join(element.proto.body for element in page.get("html"))
+
+    lookup = next(box for box in page.selectbox if box.label == "Look up a coin")
+    assert lookup.options == [*PRICES]
+    lookup.select("ETH").run()
+    assert not page.exception
+    assert "Traded in 24 hours" in " ".join(element.proto.body for element in page.get("html"))
 
 
-def test_news_page_works_without_prices(web: None, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(app.state.service, "market", Market(binance({})))
+def test_page_works_without_prices(web: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    offline = httpx.MockTransport(lambda _: httpx.Response(503))
+    monkeypatch.setattr(app.state.service, "market", Market(offline))
     page = AppTest.from_file(APP, default_timeout=30).run()
     assert not page.exception
     assert "##### 2 stories" in [m.value for m in page.markdown]
-    assert not any("Binance" in caption.value for caption in page.caption)
+    assert not page.get("bidi_component")
 
 
 def test_the_assistant_answers_on_the_page_and_keeps_the_conversation(web: None) -> None:

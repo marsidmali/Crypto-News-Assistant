@@ -38,19 +38,17 @@ jobs:
             "SELECT count(*) FROM articles WHERE summary IS NOT NULL AND embedding IS NOT NULL")
           echo "$count analysed articles"
           [[ "$count" -eq "$MAX_ANALYSES_PER_RUN" ]]
-      - name: The published file contains them, a briefing and the coins
+      - name: The published file contains them and a briefing
         run: |
           uv run --no-sync crypto-news export news.json
           jq --exit-status --argjson count "$MAX_ANALYSES_PER_RUN" \
             '(.articles | length) == $count and all(.articles[]; .summary != "" and .excerpt == "")
-             and (.report.briefing.topics | length > 0) and (.coins | length > 50)' news.json
+             and (.report.briefing.topics | length > 0)' news.json
       - name: Live prices are available
         run: |
           uv run --no-sync python -c "
-          from crypto_news.config import bootstrap
-          from crypto_news.market import QUOTES, Market
-          from crypto_news.store import Store
-          with Store(bootstrap().database_url) as store:
-              quotes = Market().quotes(store.coins())
-          print(*(f'{q.coin.symbol} {q.price} {q.change_percent:.2f}%' for q in quotes), sep='\n')
-          assert len(quotes) == QUOTES and all(q.coin.icon for q in quotes)"
+          from crypto_news.market import TOP_COINS, Market
+          market = Market()
+          top = market.top()
+          print(len(market.coins()), 'coins:', *(f'{q.symbol} {q.price} {q.change_percent:.2f}%' for q in top), sep='\n')
+          assert len(market.coins()) > 200 and len(top) == TOP_COINS and all(len(q.day) > 40 for q in top)"

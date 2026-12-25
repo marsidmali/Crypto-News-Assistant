@@ -10,13 +10,12 @@ from pydantic import TypeAdapter
 
 from crypto_news.api import ChatAnswer, Health, Stories
 from crypto_news.market import Quote
-from crypto_news.models import Article, Briefing, Coin
+from crypto_news.models import Article, Briefing
 from crypto_news.store import DaySentiment, Overview
 
 _ARTICLES = TypeAdapter(list[Article])
 _BRIEFING = TypeAdapter(Briefing | None)
 _TREND = TypeAdapter(list[DaySentiment])
-_COINS = TypeAdapter(list[Coin])
 _QUOTES = TypeAdapter(list[Quote])
 UNAVAILABLE = "The news service cannot be reached. Try again in a minute."
 
@@ -74,11 +73,14 @@ class ApiClient:
     def stories(self, **filters: Any) -> Stories:
         return Stories.model_validate_json(self._get("/stories", **filters))
 
-    def coins(self) -> list[Coin]:
-        return _COINS.validate_json(self._get("/coins"))
-
     def market(self) -> list[Quote]:
         return _QUOTES.validate_json(self._get("/market"))
+
+    def market_coins(self) -> list[Quote]:
+        return _QUOTES.validate_json(self._get("/market/coins"))
+
+    def market_coin(self, symbol: str) -> Quote:
+        return Quote.model_validate_json(self._get(f"/market/coins/{symbol}"))
 
     def briefing(self) -> Briefing | None:
         return _BRIEFING.validate_json(self._get("/briefing"))
