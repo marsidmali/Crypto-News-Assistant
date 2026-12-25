@@ -19,6 +19,7 @@ API_URL = "https://data-api.binance.vision/api/v3"
 LOGO_URL = "https://bin.bnbstatic.com/static/assets/logos/{}.png"
 
 TOP_COINS = 40
+PARALLEL_CHARTS = 20
 PRICE_SECONDS = 50  # Less than the minute after which the page asks again.
 CHART_SECONDS = 300
 LOGO_SECONDS = 24 * 3600
@@ -151,7 +152,7 @@ class Market:
     def top(self) -> list[Quote]:
         """The most traded coins, with small charts."""
         quotes = self.coins()[:TOP_COINS]
-        with ThreadPoolExecutor(8) as pool:
+        with ThreadPoolExecutor(PARALLEL_CHARTS) as pool:
             charts = list(
                 pool.map(lambda quote: self._candles(quote.symbol, *_SMALL_CHART), quotes)
             )

@@ -101,9 +101,13 @@ def logo(request: Request) -> Response:
 
 
 def wake(request: Request) -> Response:
-    """Starts the API and the database if they sleep. Other sites can call it and repeat it."""
+    """Starts the API and the database if they sleep, and loads the prices.
+
+    Other sites can call it, and repeat it if it fails.
+    """
     try:
         get_client().health()
+        get_client().market()
         status = 200
     except ApiError:
         status = 503
