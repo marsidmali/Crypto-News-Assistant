@@ -4,6 +4,8 @@ from typing import Any, TypeVar
 
 from pydantic import BaseModel
 from pydantic_ai import Agent, NativeOutput
+from pydantic_ai.exceptions import ModelAPIError
+from pydantic_ai.messages import ModelResponse
 from pydantic_ai.models import Model, infer_model
 from pydantic_ai.models.fallback import FallbackModel
 from pydantic_ai.models.openai import OpenAIChatModelSettings
@@ -11,10 +13,17 @@ from pydantic_ai.models.openai import OpenAIChatModelSettings
 Result = TypeVar("Result", bound=BaseModel)
 
 
+def _is_error(response: ModelResponse) -> bool:
+    """Some providers send their own error message as if it were the answer."""
+    return (response.text or "").lstrip().upper().startswith(("[ERROR", "ERROR:"))
+
+
 def load_model(names: str) -> Model:
     """Load a `provider:model`. In a list separated by commas, the later ones are backups."""
     first, *backups = [name.strip() for name in names.split(",") if name.strip()]
-    return FallbackModel(first, *backups) if backups else infer_model(first)
+    if not backups:
+        return infer_model(first)
+    return FallbackModel(first, *backups, fallback_on=[ModelAPIError, _is_error])
 
 
 async def run_structured(
