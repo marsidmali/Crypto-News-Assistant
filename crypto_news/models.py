@@ -115,4 +115,3 @@ class RunReport(BaseModel):
     analysed: int
     analysis_error: str | None = None
     feeds: list[FeedStatus]
-    sample: bool = False

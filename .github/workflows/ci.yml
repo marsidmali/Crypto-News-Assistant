@@ -35,7 +35,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: The app starts from a fresh clone and shows the sample news
+      - name: The app starts from a fresh clone and shows real news
         run: |
           docker compose up --build --detach
           expect() { # URL TEXT
@@ -50,4 +50,4 @@ jobs:
           }
           expect "localhost:8501/_stcore/health" "ok"
           expect "localhost:8000/health" "ok"
-          expect "localhost:8000/articles?q=hack&hours=100" "Sample"
+          expect "localhost:8000/articles?hours=48" "title"

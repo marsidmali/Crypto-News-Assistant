@@ -104,12 +104,7 @@ def show_sentiment_by_coin(overview: Overview) -> None:
         st.dataframe([c.model_dump() for c in shown], hide_index=True)
 
 
-def show_last_run(report: RunReport | None) -> None:
-    if not report:
-        return
-    if report.sample:
-        st.info("You are looking at invented sample articles, not real news.")
-        return
+def show_last_run(report: RunReport) -> None:
     failed = [feed for feed in report.feeds if feed.error]
     working = len(report.feeds) - len(failed)
     st.caption(f"Updated {age(report.finished_at)} from {working} of {len(report.feeds)} sources")
@@ -131,7 +126,11 @@ def news_page() -> None:
 
 
 def _news(client: ApiClient) -> None:
-    show_last_run(client.health().last_run)
+    report = client.health().last_run
+    if not report:
+        st.info("The first news is being collected. Reload the page in a minute.")
+        return
+    show_last_run(report)
 
     query = st.text_input("Search", placeholder="For example: stablecoin regulation", max_chars=200)
     columns = st.columns(4)

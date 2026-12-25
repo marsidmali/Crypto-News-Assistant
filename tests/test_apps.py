@@ -16,7 +16,6 @@ from crypto_news.api import app
 from crypto_news.client import ApiClient, ApiError
 from crypto_news.config import bootstrap, get_settings
 from crypto_news.models import ArticleAnalysis, FeedStatus, RunReport
-from crypto_news.samples import add_samples
 from crypto_news.store import Store
 
 APP = str(Path(__file__).parent.parent / "streamlit_app.py")
@@ -33,6 +32,7 @@ def environment(
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("DATABASE_URL", database_url)
     monkeypatch.setenv("API_KEY", "")
+    monkeypatch.setenv("AUTO_REFRESH", "false")
     monkeypatch.setenv("LLM_MODEL", "test")
     monkeypatch.setenv("EMBEDDINGS_ENABLED", "false")
     monkeypatch.setenv("QUESTIONS_PER_DAY", "2")
@@ -212,12 +212,3 @@ def test_a_question_is_never_sent_twice() -> None:
     with pytest.raises(ApiError):
         api_client(fail, retries=3).ask("Hi", None)
     assert len(requests) == 1
-
-
-def test_samples_fill_only_an_empty_database(store: Store, web: None) -> None:
-    assert add_samples(store) == 0
-    store.remove("")
-    assert add_samples(store) == 12
-    page = AppTest.from_file(APP, default_timeout=30).run()
-    assert not page.exception
-    assert "invented sample articles" in page.info[0].value

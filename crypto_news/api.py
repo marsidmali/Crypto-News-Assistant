@@ -1,5 +1,6 @@
 """The backend: a JSON API over the news and the assistant. Interactive docs are at /docs."""
 
+import asyncio
 import secrets
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -37,8 +38,11 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings = bootstrap()
     with Store(settings.database_url) as store:
         store.migrate()
-        app.state.service = NewsService(settings, store)
+        service = app.state.service = NewsService(settings, store)
+        refreshing = asyncio.create_task(service.keep_fresh()) if settings.auto_refresh else None
         yield
+        if refreshing:
+            refreshing.cancel()
 
 
 app = FastAPI(title="Crypto News Assistant", version="2.0.0", lifespan=_lifespan)

@@ -7,13 +7,14 @@ import logging
 import os
 import sys
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 from crypto_news.assistant import AssistantError
 from crypto_news.config import Settings, bootstrap
+from crypto_news.edition import export_edition, refresh
 from crypto_news.feeds import fetch_all
 from crypto_news.models import FeedStatus
-from crypto_news.pipeline import NoNewsSourceError, embed_new, ingest
-from crypto_news.samples import add_samples
+from crypto_news.pipeline import NoNewsSourceError, ingest
 from crypto_news.search import LocalEmbedder
 from crypto_news.service import NewsService
 from crypto_news.store import Store
@@ -48,12 +49,26 @@ def _ask(settings: Settings, question: str) -> bool:
     return True
 
 
-def _add_samples(settings: Settings) -> bool:
+def _refresh(settings: Settings) -> bool:
+    embedder = LocalEmbedder() if settings.embeddings_enabled else None
+    try:
+        with Store(settings.database_url) as store:
+            store.migrate()
+            asyncio.run(refresh(settings, store, embedder))
+    except NoNewsSourceError as error:
+        logger.error("%s", error)
+        return False
+    return True
+
+
+def _export(settings: Settings, path: Path) -> bool:
     with Store(settings.database_url) as store:
-        store.migrate()
-        print(f"{add_samples(store)} sample articles added")
-        if settings.embeddings_enabled:
-            embed_new(store, LocalEmbedder())
+        edition = export_edition(store)
+    if not edition or not edition.articles:
+        logger.error("There are no analysed articles to export")
+        return False
+    path.write_text(edition.model_dump_json(), encoding="utf-8")
+    print(f"{len(edition.articles)} articles exported")
     return True
 
 
@@ -105,7 +120,9 @@ def main() -> None:
     )
     ask_parser = commands.add_parser("ask", help="answer a question from the collected news")
     ask_parser.add_argument("question")
-    commands.add_parser("samples", help="fill an empty database with invented sample articles")
+    commands.add_parser("refresh", help="read the daily edition, or the headlines without one")
+    export_parser = commands.add_parser("export", help="write the analysed news to a file")
+    export_parser.add_argument("path", type=Path)
     serve_parser = commands.add_parser("serve", help="run the API or the web app")
     serve_parser.add_argument("service", choices=["api", "web"])
     serve_parser.add_argument("--host", default="127.0.0.1")
@@ -120,8 +137,10 @@ def main() -> None:
     settings = bootstrap()
     if arguments.command == "check-feeds":
         succeeded = _check_feeds()
-    elif arguments.command == "samples":
-        succeeded = _add_samples(settings)
+    elif arguments.command == "refresh":
+        succeeded = _refresh(settings)
+    elif arguments.command == "export":
+        succeeded = _export(settings, arguments.path)
     elif arguments.command == "serve":
         succeeded = _serve(arguments.service, arguments.host)
     elif arguments.command == "ask":

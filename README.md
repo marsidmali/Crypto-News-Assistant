@@ -3,9 +3,9 @@
 [![CI](https://github.com/marsidmali/Crypto-News-Assistant/actions/workflows/ci.yml/badge.svg)](https://github.com/marsidmali/Crypto-News-Assistant/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-An AI pipeline that follows crypto news around the clock. It collects articles from ten publishers,
-summarises each one, judges its likely market effect, and answers questions with links to its sources.
-It runs on open models with [Ollama](https://ollama.com), using **Gemma 4 12B** by default.
+An AI pipeline that follows crypto news every day. It collects articles from ten publishers, summarises
+them, judges their likely market effect, and answers questions with links to the sources. It runs on open
+models with [Ollama](https://ollama.com), using **Gemma 4 12B** by default.
 
 ## Features
 
@@ -13,23 +13,27 @@ It runs on open models with [Ollama](https://ollama.com), using **Gemma 4 12B** 
 - **Sentiment by coin**: which coins get good or bad news in a period.
 - **Ask the news**: a chat assistant that searches the articles and cites them.
 - **JSON API** with interactive documentation.
-- **Scheduled collection** that keeps working when a source is down.
+- **Daily collection** that keeps working when a source is down.
 
 ## Architecture
 
 ```mermaid
 flowchart LR
-    feeds[RSS feeds] --> collector[Collector]
-    collector <--> ollama[Gemma 4<br>on Ollama]
-    collector --> db[(PostgreSQL<br>+ pgvector)]
-    db <--> api[FastAPI<br>+ AI agent]
+    feeds[RSS feeds] --> job[Daily job<br>GitHub Actions]
+    gemma[Gemma 4 12B<br>on Ollama] <--> job
+    job --> file[(news.json<br>GitHub release)]
+    file --> api[FastAPI<br>+ AI agent]
+    api <--> db[(PostgreSQL<br>+ pgvector)]
     api <--> llm[Gemma 4]
     api <--> ui[Streamlit]
 ```
 
+Every morning, a job collects the news, analyses it and publishes the result as one file. Every running copy
+of the app reads that file by itself, so none of them needs a model or a key to show the analysed news.
+
 | Component | Technology | Role |
 |---|---|---|
-| Collector | httpx, feedparser | Reads all feeds concurrently, on a schedule |
+| Collector | httpx, feedparser | Reads all feeds concurrently, every morning |
 | Analysis | Pydantic AI, Ollama | Returns a validated summary, sentiment and list of coins |
 | Storage | PostgreSQL, pgvector | Articles, embeddings, conversations and usage limits, with versioned migrations |
 | Search | Full-text and vector search | Combines both rankings in one query and favours recent news |
@@ -49,9 +53,11 @@ docker compose up --build
 
 Open <http://localhost:8501>. The API documentation is at <http://localhost:8000/docs>.
 
-This starts quickly and shows sample articles, without a language model. For real news and the chat
-assistant, run the full version. It downloads Gemma 4, about 8 GB, and needs about 16 GB of memory. A
-graphics card makes it much faster.
+This shows today's news with AI summaries. If the daily file cannot be reached, the app reads the publishers'
+headlines directly.
+
+To analyse the news yourself and use the chat assistant, run the full version. It downloads Gemma 4, about
+8 GB, and needs about 16 GB of memory. A graphics card makes it much faster.
 
 ```bash
 cp example.env .env
@@ -72,6 +78,8 @@ Settings are environment variables. Copy [`example.env`](example.env) to `.env` 
 | `API_KEY` | none | If set, questions to the API require it |
 | `QUESTIONS_PER_DAY` | `200` | Limit for all users together |
 | `RETENTION_DAYS` | `14` | How long articles are kept |
+| `NEWS_URL` | this repository's release | Where the daily news is read from |
+| `AUTO_REFRESH` | `true` | Look for newer news every hour |
 
 `LLM_MODEL` accepts models from Ollama, OpenRouter, OpenAI and Anthropic. Hosted ones need their API key.
 
@@ -89,9 +97,9 @@ setting:
 1. Deploy the [`Dockerfile`](Dockerfile) twice, with `SERVICE=api` and `SERVICE=web`.
 2. Give the API `DATABASE_URL`, `LLM_MODEL`, the model's key, and an `API_KEY` of your choice.
 3. Give the web app `API_URL` and the same `API_KEY`.
-4. Collect news on a schedule. [`update-news.yml`](.github/workflows/update-news.yml) does this every three
-   hours on GitHub Actions, with Gemma 4 on the same machine, and needs the repository secret
-   `DATABASE_URL`. Anywhere else, run `crypto-news ingest --every 180`.
+The app then keeps itself up to date from the daily file. [`daily-news.yml`](.github/workflows/daily-news.yml)
+publishes it, and works in a fork too: set `NEWS_URL` to the fork's release. To collect on your own server
+instead, run `crypto-news ingest --every 1440`.
 
 On a single server, `docker compose up -d` with the `.env` file runs everything.
 
@@ -99,7 +107,8 @@ On a single server, `docker compose up -d` with the `.env` file runs everything.
 
 - Article text is treated as untrusted. The agent has read-only tools, links written by the model are
   removed, and sources come from the database.
-- Only short excerpts and generated summaries are stored, never a publisher's full article.
+- Publishers' articles are never stored or published in full. The daily file holds only headlines, links and
+  generated summaries.
 - Daily and per-conversation limits cap the use of the model.
 
 ## Development
@@ -116,15 +125,16 @@ uv run mypy
 To run the parts without Docker, set `DATABASE_URL` in `.env`:
 
 ```bash
-uv run crypto-news samples                # or `ingest` for real news
+uv run crypto-news refresh                # read today's news, or `ingest` to collect it yourself
 uv run crypto-news serve api
 uv run crypto-news serve web              # in a second terminal
 uv run crypto-news ask "Any ETF news?"
 ```
 
-| Workflow | Checks |
+| Workflow | Purpose |
 |---|---|
-| CI | Linting, types, tests, and that a fresh clone starts and shows the sample news |
+| Daily news | Collects, analyses and publishes the news every morning |
+| CI | Linting, types, tests, and that a fresh clone starts and shows real news |
 | Integration | The whole pipeline with real feeds, the real model and a real database |
 | Analysis quality | The model must judge at least 10 of 12 labelled articles correctly |
 

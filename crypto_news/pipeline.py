@@ -10,7 +10,6 @@ from crypto_news.analysis import analyse
 from crypto_news.config import Settings
 from crypto_news.feeds import fetch_all
 from crypto_news.models import ArticleAnalysis, FeedStatus, FetchedArticle, RunReport
-from crypto_news.samples import SAMPLE_PREFIX
 from crypto_news.search import Embedder, LocalEmbedder, embedding_text
 from crypto_news.store import Store
 
@@ -86,7 +85,6 @@ async def ingest(
     # Expired articles that a feed still lists would be analysed again after every clean-up.
     oldest = datetime.now(UTC) - timedelta(days=settings.retention_days)
     articles = {a.id: a for a in fetched if a.published_at > oldest}
-    store.remove(SAMPLE_PREFIX)
     new_articles = store.add(articles.values())
 
     analysed, analysis_error = 0, None

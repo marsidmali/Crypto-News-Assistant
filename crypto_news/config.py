@@ -20,6 +20,11 @@ class Settings(BaseSettings):
     api_url: str = "http://localhost:8000"
     api_key: str | None = None
 
+    news_url: str = (
+        "https://github.com/marsidmali/Crypto-News-Assistant/releases/download/news/news.json"
+    )
+    auto_refresh: bool = True
+
     llm_model: str | None = None
     max_analyses_per_run: int = Field(default=40, ge=0)
     max_analysis_minutes: float = Field(default=15, gt=0)
