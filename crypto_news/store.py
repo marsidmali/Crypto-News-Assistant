@@ -258,6 +258,9 @@ class Store:
             self._rows("DELETE FROM articles WHERE published_at < %s RETURNING 1", (cutoff,))
         )
 
+    def remove(self, id_prefix: str) -> None:
+        self._rows("DELETE FROM articles WHERE starts_with(id, %s)", (id_prefix,))
+
     def save_run(self, report: RunReport) -> None:
         self._rows(
             "INSERT INTO runs (finished_at, report) VALUES (%s, %s::jsonb)",

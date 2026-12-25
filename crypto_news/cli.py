@@ -1,9 +1,10 @@
-"""Command line: collect the news, ask a question about it, or test the news sources."""
+"""Command line for collecting news, asking questions and running the services."""
 
 import argparse
 import asyncio
 import io
 import logging
+import os
 import sys
 from datetime import UTC, datetime, timedelta
 
@@ -11,7 +12,9 @@ from crypto_news.assistant import AssistantError
 from crypto_news.config import Settings, bootstrap
 from crypto_news.feeds import fetch_all
 from crypto_news.models import FeedStatus
-from crypto_news.pipeline import NoNewsSourceError, ingest
+from crypto_news.pipeline import NoNewsSourceError, embed_new, ingest
+from crypto_news.samples import add_samples
+from crypto_news.search import LocalEmbedder
 from crypto_news.service import NewsService
 from crypto_news.store import Store
 
@@ -42,6 +45,30 @@ def _ask(settings: Settings, question: str) -> bool:
     print(answer.text)
     for source in answer.sources:
         print(f"[{source.number}] {source.source}: {source.title} <{source.url}>")
+    return True
+
+
+def _add_samples(settings: Settings) -> bool:
+    with Store(settings.database_url) as store:
+        store.migrate()
+        print(f"{add_samples(store)} sample articles added")
+        if settings.embeddings_enabled:
+            embed_new(store, LocalEmbedder())
+    return True
+
+
+def _serve(service: str, host: str) -> bool:
+    port = os.environ.get("PORT")
+    if service == "api":
+        import uvicorn
+
+        uvicorn.run("crypto_news.api:app", host=host, port=int(port or 8000))
+    else:
+        from streamlit.web.cli import main as streamlit
+
+        options = [f"--server.address={host}", f"--server.port={port or 8501}"]
+        sys.argv = ["streamlit", "run", "streamlit_app.py", "--server.headless=true", *options]
+        streamlit()
     return True
 
 
@@ -78,6 +105,10 @@ def main() -> None:
     )
     ask_parser = commands.add_parser("ask", help="answer a question from the collected news")
     ask_parser.add_argument("question")
+    commands.add_parser("samples", help="fill an empty database with invented sample articles")
+    serve_parser = commands.add_parser("serve", help="run the API or the web app")
+    serve_parser.add_argument("service", choices=["api", "web"])
+    serve_parser.add_argument("--host", default="127.0.0.1")
     commands.add_parser("check-feeds", help="show which news sources can be read from here")
     arguments = parser.parse_args()
     if arguments.command == "ingest" and arguments.every is not None and arguments.every < 1:
@@ -89,6 +120,10 @@ def main() -> None:
     settings = bootstrap()
     if arguments.command == "check-feeds":
         succeeded = _check_feeds()
+    elif arguments.command == "samples":
+        succeeded = _add_samples(settings)
+    elif arguments.command == "serve":
+        succeeded = _serve(arguments.service, arguments.host)
     elif arguments.command == "ask":
         succeeded = _ask(settings, arguments.question)
     elif arguments.every:

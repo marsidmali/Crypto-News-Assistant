@@ -1,0 +1,119 @@
+[
+  {
+    "title": "Spot Bitcoin funds record their largest weekly inflow of the year",
+    "source": "Sample Wire",
+    "hours_ago": 2,
+    "sentiment": "bullish",
+    "coins": [
+      "BTC"
+    ],
+    "summary": "Investors put 2.4 billion dollars into spot Bitcoin funds in a week, the most this year. The buying absorbed about three times as many coins as miners produced."
+  },
+  {
+    "title": "Ether falls 11% after attackers drain a major bridge",
+    "source": "Sample Daily",
+    "hours_ago": 5,
+    "sentiment": "bearish",
+    "coins": [
+      "ETH"
+    ],
+    "summary": "Attackers used a stolen signing key to take 310 million dollars from a bridge connected to Ethereum. Lending platforms froze affected markets, and it is unclear whether users will be repaid."
+  },
+  {
+    "title": "Large European bank opens Bitcoin and Ether accounts to all customers",
+    "source": "Sample Ledger",
+    "hours_ago": 9,
+    "sentiment": "bullish",
+    "coins": [
+      "BTC",
+      "ETH"
+    ],
+    "summary": "A retail bank now lets eleven million customers hold Bitcoin and Ether in ordinary accounts, after a trial drew twice the expected demand."
+  },
+  {
+    "title": "Solana stops producing blocks for five hours",
+    "source": "Sample Wire",
+    "hours_ago": 14,
+    "sentiment": "bearish",
+    "coins": [
+      "SOL"
+    ],
+    "summary": "A memory fault in a software release halted Solana for five hours, its second outage in a month. Users could not move funds until validators restored an older version."
+  },
+  {
+    "title": "Tax office publishes updated form for reporting digital assets",
+    "source": "Sample Daily",
+    "hours_ago": 20,
+    "sentiment": "neutral",
+    "coins": [],
+    "summary": "A new form replaces two older ones and adds a field for the purchase date. Reporting rules and tax rates stay the same."
+  },
+  {
+    "title": "Court ends long-running case over XRP sales",
+    "source": "Sample Ledger",
+    "hours_ago": 27,
+    "sentiment": "bullish",
+    "coins": [
+      "XRP"
+    ],
+    "summary": "Both sides agreed to close the case without further penalties. Two exchanges plan to list XRP again, and an asset manager will go ahead with a fund."
+  },
+  {
+    "title": "Bitcoin little changed as traders wait for inflation figures",
+    "source": "Sample Wire",
+    "hours_ago": 33,
+    "sentiment": "neutral",
+    "coins": [
+      "BTC"
+    ],
+    "summary": "Bitcoin moved in a narrow range on low volume. Options prices suggest traders see equal chances of a rise and a fall."
+  },
+  {
+    "title": "Lending platform on Avalanche loses 95 million dollars to an exploit",
+    "source": "Sample Daily",
+    "hours_ago": 41,
+    "sentiment": "bearish",
+    "coins": [
+      "AVAX"
+    ],
+    "summary": "Attackers manipulated a price feed to drain Avalanche's largest lending platform. Its reserve covers less than a tenth of the loss, and withdrawals are suspended."
+  },
+  {
+    "title": "600 million dollars in short bets wiped out as Bitcoin surges",
+    "source": "Sample Ledger",
+    "hours_ago": 50,
+    "sentiment": "bullish",
+    "coins": [
+      "BTC"
+    ],
+    "summary": "Bitcoin rose nine percent to a five-month high after the central bank signalled earlier rate cuts. Forced closing of short bets pushed the price up further."
+  },
+  {
+    "title": "Regulator turns down application for a Dogecoin fund",
+    "source": "Sample Wire",
+    "hours_ago": 58,
+    "sentiment": "bearish",
+    "coins": [
+      "DOGE"
+    ],
+    "summary": "The regulator said the applicant had not shown how it would detect manipulation. Approval had been widely expected, and DOGE fell twelve percent."
+  },
+  {
+    "title": "Ether deposits on exchanges hit a record high",
+    "source": "Sample Daily",
+    "hours_ago": 66,
+    "sentiment": "bearish",
+    "coins": [
+      "ETH"
+    ],
+    "summary": "Long-inactive wallets sent 420,000 ether to exchanges in two days, a sign that holders are preparing to sell. Network activity is falling at the same time."
+  },
+  {
+    "title": "Organisers announce dates for the spring blockchain conference",
+    "source": "Sample Ledger",
+    "hours_ago": 71,
+    "sentiment": "neutral",
+    "coins": [],
+    "summary": "The conference will take place in Lisbon in April, with workshops on software testing and accounting rules. Speakers have not been announced."
+  }
+]

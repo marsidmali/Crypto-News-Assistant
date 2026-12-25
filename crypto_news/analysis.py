@@ -1,9 +1,10 @@
 """Turns one article into a summary, a sentiment and the coins it is about."""
 
 from pydantic_ai import Agent, NativeOutput
-from pydantic_ai.models import Model, infer_model
+from pydantic_ai.models import Model
 from pydantic_ai.models.openai import OpenAIChatModelSettings
 
+from crypto_news.llm import load_model
 from crypto_news.models import ArticleAnalysis, FetchedArticle
 
 MAX_BODY_LENGTH = 4000
@@ -21,7 +22,8 @@ _analyst = Agent(
 
 
 async def analyse(article: FetchedArticle, model: Model | str) -> ArticleAnalysis:
-    model = infer_model(model)
+    if isinstance(model, str):
+        model = load_model(model)
     prompt = (
         f"<article>\nSource: {article.source}\nTitle: {article.title}\n\n"
         f"{(article.body or article.excerpt)[:MAX_BODY_LENGTH]}\n</article>"

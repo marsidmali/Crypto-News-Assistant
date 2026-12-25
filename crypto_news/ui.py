@@ -107,6 +107,9 @@ def show_sentiment_by_coin(overview: Overview) -> None:
 def show_last_run(report: RunReport | None) -> None:
     if not report:
         return
+    if report.sample:
+        st.info("You are looking at invented sample articles, not real news.")
+        return
     failed = [feed for feed in report.feeds if feed.error]
     working = len(report.feeds) - len(failed)
     st.caption(f"Updated {age(report.finished_at)} from {working} of {len(report.feeds)} sources")

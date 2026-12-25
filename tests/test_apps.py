@@ -1,6 +1,6 @@
 """The API and the web app, running on a real database and Pydantic AI's offline test model."""
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -16,6 +16,7 @@ from crypto_news.api import app
 from crypto_news.client import ApiClient, ApiError
 from crypto_news.config import bootstrap, get_settings
 from crypto_news.models import ArticleAnalysis, FeedStatus, RunReport
+from crypto_news.samples import add_samples
 from crypto_news.store import Store
 
 APP = str(Path(__file__).parent.parent / "streamlit_app.py")
@@ -140,7 +141,7 @@ def test_an_ollama_key_selects_the_cloud(
 def web(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     """Connects the web app's pages to the API without a network."""
     with TestClient(app) as http:
-        client = ApiClient(http)  # type: ignore[arg-type]
+        client = ApiClient(http, retry_delays=())  # type: ignore[arg-type]
         monkeypatch.setattr("crypto_news.ui.get_client", lambda: client)
         yield
 
@@ -179,18 +180,44 @@ def test_ask_page_answers_and_keeps_the_conversation(web: None) -> None:
     assert page.error[0].value.startswith("Today's question limit")
 
 
+def api_client(respond: Callable[[httpx.Request], httpx.Response], retries: int) -> ApiClient:
+    http = httpx.Client(base_url="http://api", transport=httpx.MockTransport(respond))
+    return ApiClient(http, retry_delays=[0] * retries)
+
+
 def test_pages_explain_an_unreachable_api(monkeypatch: pytest.MonkeyPatch) -> None:
     def refuse(request: httpx.Request) -> httpx.Response:
         raise httpx.ConnectError("refused")
 
-    client = ApiClient(httpx.Client(base_url="http://api", transport=httpx.MockTransport(refuse)))
-    monkeypatch.setattr("crypto_news.ui.get_client", lambda: client)
+    monkeypatch.setattr("crypto_news.ui.get_client", lambda: api_client(refuse, retries=1))
     page = AppTest.from_file(APP, default_timeout=30).run()
     assert not page.exception
     assert page.error[0].value.startswith("The news service cannot be reached")
 
 
-def test_a_host_error_page_is_not_shown_to_users() -> None:
-    transport = httpx.MockTransport(lambda _: httpx.Response(503, text="<html>waking up</html>"))
-    with pytest.raises(ApiError, match=r"error \(503\)"):
-        ApiClient(httpx.Client(base_url="http://api", transport=transport)).health()
+def test_reading_waits_for_a_host_that_is_waking_up() -> None:
+    answers = iter(
+        [httpx.Response(502), httpx.Response(503, text="<html>"), httpx.Response(200, json=[])]
+    )
+    assert api_client(lambda _: next(answers), retries=2).articles() == []
+
+
+def test_a_question_is_never_sent_twice() -> None:
+    requests: list[httpx.Request] = []
+
+    def fail(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(502)
+
+    with pytest.raises(ApiError):
+        api_client(fail, retries=3).ask("Hi", None)
+    assert len(requests) == 1
+
+
+def test_samples_fill_only_an_empty_database(store: Store, web: None) -> None:
+    assert add_samples(store) == 0
+    store.remove("")
+    assert add_samples(store) == 12
+    page = AppTest.from_file(APP, default_timeout=30).run()
+    assert not page.exception
+    assert "invented sample articles" in page.info[0].value

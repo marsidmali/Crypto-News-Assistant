@@ -10,6 +10,7 @@ from crypto_news.analysis import analyse
 from crypto_news.config import Settings
 from crypto_news.feeds import fetch_all
 from crypto_news.models import ArticleAnalysis, FeedStatus, FetchedArticle, RunReport
+from crypto_news.samples import SAMPLE_PREFIX
 from crypto_news.search import Embedder, LocalEmbedder, embedding_text
 from crypto_news.store import Store
 
@@ -58,7 +59,7 @@ async def _analyse_new(
     return done, None
 
 
-def _embed_new(store: Store, embedder: Embedder) -> None:
+def embed_new(store: Store, embedder: Embedder) -> None:
     articles = store.without_embedding()
     if not articles:
         return
@@ -85,6 +86,7 @@ async def ingest(
     # Expired articles that a feed still lists would be analysed again after every clean-up.
     oldest = datetime.now(UTC) - timedelta(days=settings.retention_days)
     articles = {a.id: a for a in fetched if a.published_at > oldest}
+    store.remove(SAMPLE_PREFIX)
     new_articles = store.add(articles.values())
 
     analysed, analysis_error = 0, None
@@ -100,7 +102,7 @@ async def ingest(
             analyse,
         )
     if settings.embeddings_enabled:
-        _embed_new(store, embedder or LocalEmbedder())
+        embed_new(store, embedder or LocalEmbedder())
 
     store.prune(settings.retention_days)
     report = RunReport(

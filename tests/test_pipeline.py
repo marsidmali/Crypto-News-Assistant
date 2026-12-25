@@ -12,6 +12,7 @@ from crypto_news import cli
 from crypto_news.config import Settings, get_settings
 from crypto_news.models import ArticleAnalysis, FeedStatus, FetchedArticle, RunReport
 from crypto_news.pipeline import PARALLEL_ANALYSES, NoNewsSourceError, ingest
+from crypto_news.samples import add_samples
 from crypto_news.store import Store
 
 
@@ -55,6 +56,14 @@ def test_a_run_stores_analyses_and_embeds_once(store: Store, make_article: MakeA
     assert {a.summary for a in store.articles()} == {"About a", "About b"}
     assert store.without_embedding() == []
     assert store.last_run() == second
+
+
+def test_real_news_replaces_the_samples(store: Store, make_article: MakeArticle) -> None:
+    add_samples(store)
+    collect(settings(), store, fetching(make_article("a")), Analyst())
+    assert [article.id for article in store.articles()] == ["a"]
+    report = store.last_run()
+    assert report and not report.sample
 
 
 def test_the_analysis_limit_favours_new_articles_and_catches_up_later(

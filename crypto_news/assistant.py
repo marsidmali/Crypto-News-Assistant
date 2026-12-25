@@ -8,10 +8,17 @@ from threading import Lock
 
 from pydantic import BaseModel
 from pydantic_ai import Agent, ModelRetry, RunContext
-from pydantic_ai.exceptions import AgentRunError, ModelHTTPError, UserError
+from pydantic_ai.exceptions import (
+    AgentRunError,
+    FallbackExceptionGroup,
+    ModelHTTPError,
+    UserError,
+)
 from pydantic_ai.messages import ModelMessage
+from pydantic_ai.models import Model
 from pydantic_ai.usage import UsageLimits
 
+from crypto_news.llm import load_model
 from crypto_news.models import Article, Sentiment
 from crypto_news.search import SearchEngine
 from crypto_news.store import Filters
@@ -185,7 +192,7 @@ def _build_answer(text: str, articles: list[Article]) -> Answer:
 
 
 async def ask(
-    question: str, engine: SearchEngine, model: str, conversation: Conversation
+    question: str, engine: SearchEngine, model: Model | str, conversation: Conversation
 ) -> Answer:
     """Answer a question and add the exchange to the conversation."""
     if not question.strip() or len(question) > MAX_QUESTION_LENGTH:
@@ -193,14 +200,15 @@ async def ask(
     try:
         result = await _assistant.run(
             question,
-            model=model,
+            model=load_model(model) if isinstance(model, str) else model,
             deps=_Research(engine, conversation),
             message_history=conversation.messages,
             usage_limits=USAGE_LIMITS,
         )
-    except (AgentRunError, UserError) as error:
+    except (AgentRunError, FallbackExceptionGroup, UserError) as error:
         logger.exception("The language model could not answer")
-        if isinstance(error, ModelHTTPError) and error.status_code == 429:
+        causes = error.exceptions if isinstance(error, FallbackExceptionGroup) else [error]
+        if any(isinstance(cause, ModelHTTPError) and cause.status_code == 429 for cause in causes):
             raise AssistantError(
                 "The language model's usage limit is reached. Try again in a few minutes. If that "
                 "does not help, the limit for today is used up."

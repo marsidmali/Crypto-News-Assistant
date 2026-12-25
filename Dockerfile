@@ -19,5 +19,6 @@ USER app
 # Bundle the embedding model.
 RUN python -c "from crypto_news.search import LocalEmbedder; LocalEmbedder().embed(['ready'])"
 
-EXPOSE 8000
-CMD ["sh", "-c", "exec uvicorn crypto_news.api:app --host 0.0.0.0 --port ${PORT:-8000}"]
+# SERVICE is "api" or "web". PORT sets the port.
+ENV SERVICE=api
+CMD ["sh", "-c", "exec crypto-news serve $SERVICE --host 0.0.0.0"]

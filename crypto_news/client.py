@@ -1,5 +1,7 @@
 """The web app's access to the API."""
 
+import time
+from collections.abc import Sequence
 from typing import Any
 from uuid import UUID
 
@@ -11,49 +13,62 @@ from crypto_news.models import Article
 from crypto_news.store import Overview
 
 _ARTICLES = TypeAdapter(list[Article])
+UNAVAILABLE = "The news service cannot be reached. Try again in a minute."
 
 
 class ApiError(Exception):
     """The API could not do what was asked. The message is safe to show to users."""
 
 
+class ApiUnavailableError(ApiError):
+    """The API did not answer at all."""
+
+
 class ApiClient:
-    def __init__(self, http: httpx.Client) -> None:
+    def __init__(self, http: httpx.Client, retry_delays: Sequence[float] = (2, 5, 10, 20)) -> None:
         self._http = http
+        self._retry_delays = retry_delays
 
     @classmethod
     def connect(cls, url: str, key: str | None) -> "ApiClient":
         headers = {"X-API-Key": key} if key else {}
         return cls(httpx.Client(base_url=url, headers=headers, timeout=120))
 
+    def _get(self, path: str, **filters: Any) -> bytes:
+        """Read from the API, with time for a host that is waking up."""
+        params = {name: value for name, value in filters.items() if value is not None}
+        for delay in self._retry_delays:
+            try:
+                return self._request("GET", path, params=params)
+            except ApiUnavailableError:
+                time.sleep(delay)
+        return self._request("GET", path, params=params)
+
     def _request(self, method: str, path: str, **options: Any) -> bytes:
         try:
             response = self._http.request(method, path, **options)
         except httpx.HTTPError as error:
-            raise ApiError("The news service cannot be reached. Try again in a minute.") from error
+            raise ApiUnavailableError(UNAVAILABLE) from error
         if response.status_code in (429, 503):
             try:
                 raise ApiError(str(response.json()["detail"]))
             except (ValueError, KeyError, TypeError):
                 pass  # The response came from a proxy, not from the API.
+        if response.status_code in (502, 503, 504):
+            raise ApiUnavailableError(UNAVAILABLE)
         if response.is_error:
             raise ApiError(f"The news service answered with an error ({response.status_code}).")
         return response.content
 
     def health(self) -> Health:
-        return Health.model_validate_json(self._request("GET", "/health"))
+        return Health.model_validate_json(self._get("/health"))
 
     def articles(self, **filters: Any) -> list[Article]:
-        return _ARTICLES.validate_json(self._request("GET", "/articles", params=_given(filters)))
+        return _ARTICLES.validate_json(self._get("/articles", **filters))
 
     def overview(self, **filters: Any) -> Overview:
-        content = self._request("GET", "/overview", params=_given(filters))
-        return Overview.model_validate_json(content)
+        return Overview.model_validate_json(self._get("/overview", **filters))
 
     def ask(self, question: str, conversation_id: UUID | None) -> ChatAnswer:
         body = {"question": question, "conversation_id": conversation_id and str(conversation_id)}
         return ChatAnswer.model_validate_json(self._request("POST", "/ask", json=body))
-
-
-def _given(filters: dict[str, Any]) -> dict[str, Any]:
-    return {name: value for name, value in filters.items() if value is not None}

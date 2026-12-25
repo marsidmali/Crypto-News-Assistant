@@ -5,11 +5,12 @@ x-app: &app
   env_file:
     - path: .env
       required: false
-  environment:
-    DATABASE_URL: postgresql://postgres:postgres@db:5432/postgres
-    API_URL: http://api:8000
-    LLM_MODEL: ${LLM_MODEL:-ollama:gemma4:12b}
+  environment: &environment
+    DATABASE_URL: ${DATABASE_URL:-postgresql://postgres:postgres@db:5432/postgres}
     OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://ollama:11434/v1}
+  depends_on:
+    db:
+      condition: service_healthy
 
 services:
   db:
@@ -24,8 +25,31 @@ services:
       interval: 3s
       retries: 20
 
+  samples:
+    <<: *app
+    command: crypto-news samples
+    restart: "no"
+
+  api:
+    <<: *app
+    ports:
+      - "127.0.0.1:8000:8000"
+
+  web:
+    <<: *app
+    environment:
+      <<: *environment
+      SERVICE: web
+      API_URL: http://api:8000
+    ports:
+      - "127.0.0.1:8501:8501"
+    depends_on:
+      - api
+
+  # The services below run with COMPOSE_PROFILES=ai.
   ollama:
     image: ollama/ollama:0.40.25
+    profiles: [ai]
     restart: unless-stopped
     environment:
       OLLAMA_CONTEXT_LENGTH: 8192
@@ -38,6 +62,7 @@ services:
 
   model:
     image: ollama/ollama:0.40.25
+    profiles: [ai]
     environment:
       OLLAMA_HOST: http://ollama:11434
     command: pull gemma4:12b
@@ -47,28 +72,13 @@ services:
 
   collector:
     <<: *app
+    profiles: [ai]
     command: crypto-news ingest --every 180
     depends_on:
       db:
         condition: service_healthy
       model:
         condition: service_completed_successfully
-
-  api:
-    <<: *app
-    ports:
-      - "127.0.0.1:8000:8000"
-    depends_on:
-      db:
-        condition: service_healthy
-
-  ui:
-    <<: *app
-    command: streamlit run streamlit_app.py --server.address=0.0.0.0 --server.port=8501
-    ports:
-      - "127.0.0.1:8501:8501"
-    depends_on:
-      - api
 
 volumes:
   postgres:

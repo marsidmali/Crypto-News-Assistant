@@ -39,8 +39,7 @@ flowchart LR
 
 ## Quick start
 
-You need [Docker](https://docs.docker.com/get-docker/) and about 16 GB of memory. A graphics card makes
-the AI much faster.
+With [Docker](https://docs.docker.com/get-docker/) installed:
 
 ```bash
 git clone https://github.com/marsidmali/Crypto-News-Assistant.git
@@ -48,10 +47,16 @@ cd Crypto-News-Assistant
 docker compose up --build
 ```
 
-The first start downloads the model, about 8 GB. Then open:
+Open <http://localhost:8501>. The API documentation is at <http://localhost:8000/docs>.
 
-- the web app at <http://localhost:8501>
-- the API documentation at <http://localhost:8000/docs>
+This starts quickly and shows sample articles, without a language model. For real news and the chat
+assistant, run the full version. It downloads Gemma 4, about 8 GB, and needs about 16 GB of memory. A
+graphics card makes it much faster.
+
+```bash
+cp example.env .env
+docker compose up --build
+```
 
 ## Configuration
 
@@ -59,7 +64,8 @@ Settings are environment variables. Copy [`example.env`](example.env) to `.env` 
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `LLM_MODEL` | `ollama:gemma4:12b` in Docker | The model, as `provider:model` |
+| `COMPOSE_PROFILES` | none | `ai` adds Ollama, the model and the collector to Docker Compose |
+| `LLM_MODEL` | none | The model as `provider:model`, with optional backups after commas |
 | `OLLAMA_BASE_URL` | local Ollama | Address of the Ollama server |
 | `DATABASE_URL` | local database | PostgreSQL connection string |
 | `API_URL` | `http://localhost:8000` | Where the web app finds the API |
@@ -67,22 +73,27 @@ Settings are environment variables. Copy [`example.env`](example.env) to `.env` 
 | `QUESTIONS_PER_DAY` | `200` | Limit for all users together |
 | `RETENTION_DAYS` | `14` | How long articles are kept |
 
-`LLM_MODEL` also accepts hosted models from OpenRouter, OpenAI, Anthropic and Ollama's cloud, with the
-matching API key.
+`LLM_MODEL` accepts models from Ollama, OpenRouter, OpenAI and Anthropic. Hosted ones need their API key.
 
 ## Deployment
 
-The parts can run on separate services:
+The project depends on no particular cloud. It needs three things, and each can be replaced by changing a
+setting:
 
-| Part | Runs on | Setup |
+| Need | Setting | Examples |
 |---|---|---|
-| Database | Any PostgreSQL with pgvector, such as [Neon](https://neon.com) | Create a database and copy its connection string |
-| Collector | GitHub Actions, every three hours, with Gemma 4 on the same machine | Add the repository secret `DATABASE_URL` |
-| API | [Render](https://render.com), from `render.yaml` | Create a Blueprint and enter `DATABASE_URL` and `OPENROUTER_API_KEY` |
-| Web app | [Streamlit Community Cloud](https://share.streamlit.io) | Deploy `streamlit_app.py` with the secrets `API_URL` and `API_KEY` |
+| A host for two containers | `SERVICE` is `api` or `web`, `PORT` is the port | Railway, Render, Google Cloud Run, AWS, any server with Docker |
+| PostgreSQL with pgvector | `DATABASE_URL` | Neon, Supabase, Railway, Amazon RDS, your own |
+| A language model | `LLM_MODEL` and its key | Ollama, OpenRouter, OpenAI, Anthropic |
 
-The hosted API answers questions with Gemma 4 31B through [OpenRouter](https://openrouter.ai), because
-web hosts rarely have the memory for a local model.
+1. Deploy the [`Dockerfile`](Dockerfile) twice, with `SERVICE=api` and `SERVICE=web`.
+2. Give the API `DATABASE_URL`, `LLM_MODEL`, the model's key, and an `API_KEY` of your choice.
+3. Give the web app `API_URL` and the same `API_KEY`.
+4. Collect news on a schedule. [`update-news.yml`](.github/workflows/update-news.yml) does this every three
+   hours on GitHub Actions, with Gemma 4 on the same machine, and needs the repository secret
+   `DATABASE_URL`. Anywhere else, run `crypto-news ingest --every 180`.
+
+On a single server, `docker compose up -d` with the `.env` file runs everything.
 
 ## Security and content
 
@@ -105,15 +116,15 @@ uv run mypy
 To run the parts without Docker, set `DATABASE_URL` in `.env`:
 
 ```bash
-uv run crypto-news ingest                 # collect once, or repeat with --every MINUTES
-uv run uvicorn crypto_news.api:app
-uv run streamlit run streamlit_app.py
+uv run crypto-news samples                # or `ingest` for real news
+uv run crypto-news serve api
+uv run crypto-news serve web              # in a second terminal
 uv run crypto-news ask "Any ETF news?"
 ```
 
 | Workflow | Checks |
 |---|---|
-| CI | Linting, types, tests, and that the containers start |
+| CI | Linting, types, tests, and that a fresh clone starts and shows the sample news |
 | Integration | The whole pipeline with real feeds, the real model and a real database |
 | Analysis quality | The model must judge at least 10 of 12 labelled articles correctly |
 

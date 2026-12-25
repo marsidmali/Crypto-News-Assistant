@@ -6,6 +6,7 @@ import pytest
 from conftest import MakeArticle
 from pydantic_ai.exceptions import ModelHTTPError
 from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart, ToolCallPart
+from pydantic_ai.models.fallback import FallbackModel
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.models.ollama import OllamaModel
 from pydantic_ai.models.test import TestModel
@@ -13,6 +14,7 @@ from pydantic_ai.providers.ollama import OllamaProvider
 
 from crypto_news.analysis import analyse
 from crypto_news.assistant import AssistantError, Conversation, ask
+from crypto_news.llm import load_model
 from crypto_news.search import SearchEngine
 from crypto_news.store import Store
 
@@ -121,6 +123,26 @@ def test_provider_errors_are_not_shown_to_the_user(store: Store) -> None:
     with pytest.raises(AssistantError) as caught:
         asyncio.run(ask("Hi", SearchEngine(store, None), FunctionModel(respond), Conversation()))
     assert "secret" not in str(caught.value)
+
+
+def test_a_backup_model_answers_when_the_first_one_fails(
+    store: Store, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fail(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        raise ModelHTTPError(429, "m", None)
+
+    broken, engine = FunctionModel(fail), SearchEngine(store, None)
+    answer = asyncio.run(ask("Hi", engine, FallbackModel(broken, TestModel()), Conversation()))
+    assert "search_news" in answer.text
+    with pytest.raises(AssistantError, match="limit"):
+        asyncio.run(ask("Hi", engine, FallbackModel(broken, broken), Conversation()))
+
+
+def test_backup_models_are_listed_after_commas() -> None:
+    assert isinstance(load_model("test"), TestModel)
+    model = load_model("test, test")
+    assert isinstance(model, FallbackModel)
+    assert len(model.models) == 2
 
 
 def test_a_used_up_limit_is_explained(store: Store) -> None:
