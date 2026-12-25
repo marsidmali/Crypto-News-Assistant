@@ -3,7 +3,6 @@ services:
     name: crypto-news-api
     runtime: docker
     plan: free
-    branch: main
     healthCheckPath: /health
     envVars:
       - key: DATABASE_URL
