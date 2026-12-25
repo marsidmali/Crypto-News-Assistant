@@ -31,23 +31,31 @@ flowchart LR
 
 ## Choosing the model
 
-Seven setups were scored on 12 labelled articles, some of them traps, such as good news full of negative
-words or an instruction hidden in the text. They ran on the machine that does the work: GitHub's free
-runner, with 4 CPUs, 16 GB of memory and no graphics card.
+Models were scored on 12 labelled articles, some of them traps, such as good news full of negative words
+or an instruction hidden in the text. They ran on the machine that does the work: GitHub's free runner,
+with 4 CPUs, 16 GB of memory and no graphics card.
 
-| Model | Sentiment | Coins | Time per real article |
-|---|---|---|---|
-| **Gemma 4 12B** | **11/12** | **12/12** | 112 s |
-| Gemma 4 E4B, thinking | 10/12 | 11/12 | 144 s |
-| Gemma 4 E4B | 9/12 | 12/12 | 61 s |
-| Qwen 3.5 9B | 9/12 | 11/12 | 63 s |
-| Qwen 3.5 9B, thinking | 7/12 | 10/12 | 332 s |
-| Granite 4.1 8B | 7/12 | 10/12 | 116 s |
-| gpt-oss 20B | 3/12 | 6/12 | 67 s |
+| Model | Sentiment | Coins | Time per real article | Memory left |
+|---|---|---|---|---|
+| **Gemma 4 12B** | **11/12** | **12/12** | 96 s | 2.2 GB |
+| gpt-oss 20B | 11/12 | 12/12 | 84 s | 1.0 GB |
+| gpt-oss 20B, more thinking | 11/12 | 12/12 | 131 s | 1.1 GB |
+| Gemma 4 E4B, thinking | 10/12 | 11/12 | 144 s | 6.5 GB |
+| Gemma 4 E4B | 9/12 | 12/12 | 61 s | 7.6 GB |
+| Qwen 3.5 9B | 9/12 | 11/12 | 63 s | 6.3 GB |
+| Qwen 3.5 9B, thinking | 7/12 | 10/12 | 332 s | 5.5 GB |
+| Granite 4.1 8B | 7/12 | 10/12 | 116 s | 7.4 GB |
+| Qwen 3.5 9B, 8-bit | 6/12 | 11/12 | 174 s | 2.7 GB |
+| Qwen 3.5 4B | 5/12 | 11/12 | 30 s | 9.4 GB |
 
-Twelve articles are enough to rule models out, not to rank close ones. The *Analysis quality* workflow
-repeats the test when the prompt, the output format or a dependency changes, and fails below 10/12.
-*Compare models* repeats the whole table.
+Gemma and gpt-oss tie. Gemma is used because it leaves more memory free. Twelve articles are enough to
+rule models out, not to rank close ones.
+
+gpt-oss first scored 3/12, with its reply forced into a fixed format and a tight length limit. Returning the
+result through a tool call, with more room to think, raised it to 11/12.
+
+The *Analysis quality* workflow repeats the test when the prompt, the output format or a dependency
+changes, and fails below 10/12. *Compare models* tests any list of models.
 
 ## Decisions
 
