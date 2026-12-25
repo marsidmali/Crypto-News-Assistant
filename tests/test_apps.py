@@ -3,6 +3,7 @@
 import runpy
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
+from functools import cache
 from pathlib import Path
 
 import httpx
@@ -29,6 +30,12 @@ from crypto_news.store import Store
 
 PRICES = {"BTC": (48, 50), "ETH": (10, 9), "PEPE": (4e-6, 3.9431e-6)}
 APP = Path(__file__).parent.parent / "streamlit_app.py"
+
+
+@cache
+def web_server() -> TestClient:
+    """Streamlit allows one server per process."""
+    return TestClient(runpy.run_path(str(APP))["app"])
 
 
 def open_page() -> AppTest:
@@ -239,12 +246,22 @@ def test_page_shows_prices_and_logos_and_looks_up_a_coin(web: None) -> None:
 
 
 def test_browsers_get_the_logos_from_the_web_app(web: None) -> None:
-    client = TestClient(runpy.run_path(str(APP))["app"])
+    client = web_server()
     logo = client.get("/logos/BTC")
     assert (logo.content, logo.headers["content-type"]) == (b"a logo", "image/png")
     assert logo.headers["cache-control"] == "public, max-age=86400"
     assert client.get("/logos/ETH").status_code == 404
     assert client.get("/logos/NOPE").status_code == 404
+
+
+def test_other_sites_can_wake_the_app(web: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    client = web_server()
+    ready = client.get("/wake")
+    assert (ready.status_code, ready.headers["access-control-allow-origin"]) == (200, "*")
+
+    asleep = api_client(lambda _: httpx.Response(502), retries=0)
+    monkeypatch.setattr("crypto_news.ui.get_client", lambda: asleep)
+    assert client.get("/wake").status_code == 503
 
 
 def test_a_click_on_a_card_opens_its_coin(web: None, monkeypatch: pytest.MonkeyPatch) -> None:
