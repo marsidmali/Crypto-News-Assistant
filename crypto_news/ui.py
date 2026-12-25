@@ -169,8 +169,8 @@ def show_market(client: ApiClient) -> None:
     get_market_strip()(data={"cards": cards}, key="market", on_picked_change=_choose_picked_coin)
     note, lookup = st.columns([3, 1], vertical_alignment="center")
     note.caption(
-        f"The {len(quotes)} most traded coins, with their change and chart over 24 hours. "
-        "Click one for its full chart. Data by [Binance](https://www.binance.com)."
+        "The most traded coins, with their change and chart over 24 hours. "
+        "Data by [Binance](https://www.binance.com)."
     )
     lookup.selectbox(
         "Look up a coin",
