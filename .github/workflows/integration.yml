@@ -1,0 +1,95 @@
+# Runs the whole pipeline against the real feeds, a real model and a real database.
+name: Integration
+
+on:
+  push:
+    branches-ignore: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  pipeline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: --health-cmd "pg_isready -U postgres" --health-interval 3s --health-retries 20
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres
+      LLM_MODEL: ollama:gemma4:12b
+      MAX_ANALYSES_PER_RUN: 3
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: uv sync --locked --no-dev
+      - run: uv run --no-sync crypto-news check-feeds
+      - run: bash scripts/start_ollama.sh "$LLM_MODEL"
+      - run: uv run --no-sync crypto-news ingest
+      - name: Articles were analysed and embedded
+        run: |
+          count=$(psql "$DATABASE_URL" --tuples-only --no-align --command \
+            "SELECT count(*) FROM articles WHERE summary IS NOT NULL AND embedding IS NOT NULL")
+          echo "$count analysed articles"
+          [[ "$count" -eq "$MAX_ANALYSES_PER_RUN" ]]
+      - name: The published file contains them and a briefing
+        run: |
+          uv run --no-sync crypto-news export news.json
+          jq --exit-status --argjson count "$MAX_ANALYSES_PER_RUN" \
+            '(.articles | length) == $count and all(.articles[]; .summary != "" and .excerpt == "")
+             and (.report.briefing.topics | length > 0)' news.json
+      - name: Live prices are available
+        run: |
+          uv run --no-sync python -c "
+          from crypto_news.market import TOP_COINS, Market
+          market = Market()
+          top = market.top()
+          print(len(market.coins()), 'coins:', *(f'{q.symbol} {q.price} {q.change_percent:.2f}%' for q in top), sep='\n')
+          volumes = []
+          for period, count in {'day': 280, 'week': 160, 'month': 170, 'year': 350}.items():
+              history = market.history('BTC', period)
+              print(period, len(history.points), 'prices from', history.points[0].time)
+              assert len(history.points) > count
+              volumes.append(history.volume)
+          print('traded', volumes)
+          assert volumes == sorted(volumes) and volumes[1] > 2 * volumes[0]
+          logos = sum(market.logo(q.symbol) is not None for q in top)
+          print(logos, 'of', len(top), 'have a logo')
+          assert logos > 30
+          assert len(market.coins()) > 200 and len(top) == TOP_COINS and all(len(q.day) > 40 for q in top)"
+      - name: The assistant knows live prices and remembers the conversation
+        run: |
+          uv run --no-sync python -c "
+          import asyncio, json
+          from crypto_news.config import bootstrap
+          from crypto_news.service import NewsService
+          from crypto_news.store import Store
+
+          QUESTIONS = (
+              'What is the price of Bitcoin right now?',
+              'How much did it change over the last 7 days, and what does the news say about it?',
+          )
+
+          async def talk(service):
+              id, answers = None, []
+              for question in QUESTIONS:
+                  id, answer = await service.ask(question, id)
+                  answers.append(answer.text)
+              return id, answers
+
+          settings = bootstrap()
+          with Store(settings.database_url) as store:
+              id, answers = asyncio.run(talk(NewsService(settings, store)))
+              messages = json.loads(store.conversation(id).messages)
+          calls = [(p['tool_name'], str(p['args'])) for m in messages for p in m['parts'] if p['part_kind'] == 'tool-call']
+          for title, text in [*zip(QUESTIONS, answers), ('Tools', str(calls))]:
+              print('::notice title=' + title.replace(',', '') + '::' + text.replace('%', '%25').replace('\n', '%0A'))
+          prices = [args for name, args in calls if name == 'coin_price' and 'BTC' in args]
+          assert '\$' in answers[0] and '%' in answers[1]
+          assert len(prices) > 1 and any('week' in args for args in prices)"

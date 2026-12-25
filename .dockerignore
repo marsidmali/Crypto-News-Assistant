@@ -1,0 +1,8 @@
+*
+!pyproject.toml
+!uv.lock
+!README.md
+!streamlit_app.py
+!.streamlit/config.toml
+!crypto_news
+**/__pycache__

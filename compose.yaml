@@ -1,0 +1,80 @@
+x-app: &app
+  build: .
+  image: crypto-news
+  restart: unless-stopped
+  env_file:
+    - path: .env
+      required: false
+  environment: &environment
+    DATABASE_URL: ${DATABASE_URL:-postgresql://postgres:postgres@db:5432/postgres}
+    OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://ollama:11434/v1}
+  depends_on:
+    db:
+      condition: service_healthy
+
+services:
+  db:
+    image: pgvector/pgvector:pg17
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD: postgres
+    volumes:
+      - postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres"]
+      interval: 3s
+      retries: 20
+
+  api:
+    <<: *app
+    ports:
+      - "127.0.0.1:8000:8000"
+
+  web:
+    <<: *app
+    environment:
+      <<: *environment
+      SERVICE: web
+      API_URL: http://api:8000
+    ports:
+      - "127.0.0.1:8501:8501"
+    depends_on:
+      - api
+
+  # The services below run with COMPOSE_PROFILES=ai.
+  ollama:
+    image: ollama/ollama:0.40.25
+    profiles: [ai]
+    restart: unless-stopped
+    environment:
+      OLLAMA_CONTEXT_LENGTH: 8192
+    volumes:
+      - ollama:/root/.ollama
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 3s
+      retries: 20
+
+  model:
+    image: ollama/ollama:0.40.25
+    profiles: [ai]
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+    command: pull gemma4:12b
+    depends_on:
+      ollama:
+        condition: service_healthy
+
+  collector:
+    <<: *app
+    profiles: [ai]
+    command: crypto-news ingest --every 180
+    depends_on:
+      db:
+        condition: service_healthy
+      model:
+        condition: service_completed_successfully
+
+volumes:
+  postgres:
+  ollama:
