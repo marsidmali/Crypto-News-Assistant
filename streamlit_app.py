@@ -4,7 +4,7 @@ import streamlit as st
 
 from crypto_news.ui import ask_page, news_page
 
-st.set_page_config(page_title="Crypto News Assistant", page_icon="📈")
+st.set_page_config(page_title="Crypto News Assistant", page_icon="📈", layout="wide")
 st.navigation(
     [
         st.Page(news_page, title="News", icon=":material/newspaper:", default=True),

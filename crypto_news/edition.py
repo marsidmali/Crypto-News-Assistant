@@ -27,7 +27,11 @@ def export_edition(store: Store) -> Edition | None:
     report = store.last_run()
     if not report:
         return None
-    articles = [a.model_copy(update={"excerpt": ""}) for a in store.articles() if a.summary]
+    articles = [
+        a.model_copy(update={"excerpt": "", "story_id": None})
+        for a in store.articles()
+        if a.summary
+    ]
     return Edition(report=report, articles=articles)
 
 

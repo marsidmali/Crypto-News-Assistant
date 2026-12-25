@@ -7,7 +7,7 @@ import pytest
 from conftest import MakeArticle, TopicEmbedder
 from numpy.typing import NDArray
 
-from crypto_news.models import Article, ArticleAnalysis
+from crypto_news.models import Article, ArticleAnalysis, group_stories
 from crypto_news.search import SearchEngine, embedding_text
 from crypto_news.store import Filters, Overview, Store
 
@@ -88,7 +88,7 @@ def test_search_accepts_any_text(store: Store, make_article: MakeArticle, query:
 def test_processes_that_start_together_migrate_once(database_url: str) -> None:
     with ThreadPoolExecutor(4) as pool:
         applied = list(pool.map(lambda _: Store(database_url).migrate(), range(4)))
-    assert sorted(len(names) for names in applied) == [0, 0, 0, 1]
+    assert sorted(len(names) for names in applied) == [0, 0, 0, 2]
 
 
 def test_overview_counts_every_match(store: Store, make_article: MakeArticle) -> None:
@@ -117,6 +117,43 @@ def test_search_finds_related_meaning_without_shared_words(
     embed_all(store)
     results = SearchEngine(store, TopicEmbedder()).search("satoshi")
     assert results[0].id == "btc"
+
+
+def test_search_finds_nothing_for_an_unrelated_query(
+    store: Store, make_article: MakeArticle
+) -> None:
+    store.add([make_article("btc", "Bitcoin rallies"), make_article("eth", "Ethereum upgrade")])
+    embed_all(store)
+    engine = SearchEngine(store, TopicEmbedder())
+    assert engine.search("stolen") == []
+    assert ids(engine.search("vitalik")) == ["eth"]
+
+
+def test_similar_articles_of_two_days_form_one_story(
+    store: Store, make_article: MakeArticle
+) -> None:
+    store.add(
+        [
+            make_article("first", "Bitcoin rallies", age_hours=30, source="Decrypt"),
+            make_article("second", "Bitcoin rises"),
+            make_article("other", "Ethereum upgrade"),
+            make_article("long-ago", "Bitcoin rallied", age_hours=100),
+        ]
+    )
+    embed_all(store)
+    store.assign_stories()
+    stories = [
+        sorted([story.article.id, *ids(story.others)]) for story in group_stories(store.articles())
+    ]
+    assert sorted(stories) == [["first", "second"], ["long-ago"], ["other"]]
+
+
+def test_trend_counts_sentiments_per_day(store: Store, make_article: MakeArticle) -> None:
+    store.add([make_article("a", age_hours=48), make_article("b"), make_article("unanalysed")])
+    store.save_analysis("a", analysis(sentiment="bearish", coins=["BTC"]))
+    store.save_analysis("b", analysis(sentiment="bullish", coins=["ETH"]))
+    assert [(d.bullish, d.bearish) for d in store.trend()] == [(0, 1), (1, 0)]
+    assert [(d.bullish, d.bearish) for d in store.trend(Filters(coin="ETH"))] == [(1, 0)]
 
 
 def test_search_prefers_the_newer_of_two_equal_matches(

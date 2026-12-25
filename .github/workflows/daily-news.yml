@@ -29,7 +29,6 @@ jobs:
       DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres
       NEWS_URL: https://github.com/${{ github.repository }}/releases/download/news/news.json
       LLM_MODEL: ollama:gemma4:12b
-      EMBEDDINGS_ENABLED: false
       MAX_ANALYSES_PER_RUN: 45
       MAX_ANALYSIS_MINUTES: 100
     steps:

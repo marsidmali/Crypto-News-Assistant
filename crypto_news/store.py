@@ -2,7 +2,7 @@
 
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from importlib.resources import files
 from typing import Any, LiteralString, cast
 from uuid import UUID
@@ -14,12 +14,20 @@ from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
 from pydantic import BaseModel
 
-from crypto_news.models import Article, ArticleAnalysis, RunReport, Sentiment
+from crypto_news.models import Article, ArticleAnalysis, Briefing, RunReport, Sentiment
 
-_COLUMNS: LiteralString = "id, url, title, source, published_at, excerpt, summary, sentiment, coins"
+_COLUMNS: LiteralString = (
+    "id, url, title, source, published_at, excerpt, summary, sentiment, coins, story_id"
+)
 # An arbitrary constant that serialises concurrent migrations.
 _MIGRATION_LOCK = 7_203_115
 CONVERSATION_LIFETIME = timedelta(days=1)
+
+# Cosine similarities, measured on a day of real news. Unrelated searches stay below 0.6.
+_MIN_RELEVANCE = 0.6
+_MAX_GAP_TO_BEST = 0.1
+_SAME_STORY = 0.87
+_STORY_WINDOW = timedelta(hours=48)
 
 _CANDIDATES = 50
 # Reciprocal rank fusion.
@@ -37,10 +45,17 @@ by_keyword AS (
     WHERE search @@ query
     ORDER BY position LIMIT %(candidates)s
 ),
-by_meaning AS (
-    SELECT id, row_number() OVER (ORDER BY embedding <=> %(vector)s::vector, id) AS position
+neighbours AS (
+    SELECT id, 1 - (embedding <=> %(vector)s::vector) AS similarity
     FROM filtered
     WHERE embedding IS NOT NULL AND %(vector)s::text IS NOT NULL
+),
+by_meaning AS (
+    SELECT id, row_number() OVER (ORDER BY similarity DESC, id) AS position
+    FROM neighbours
+    WHERE similarity >= greatest(
+        %(min_relevance)s, (SELECT max(similarity) FROM neighbours) - %(max_gap)s
+    )
     ORDER BY position LIMIT %(candidates)s
 ),
 scored AS (
@@ -58,6 +73,13 @@ LIMIT %(limit)s
 
 class CoinSentiment(BaseModel):
     coin: str
+    bullish: int
+    neutral: int
+    bearish: int
+
+
+class DaySentiment(BaseModel):
+    day: date
     bullish: int
     neutral: int
     bearish: int
@@ -193,6 +215,25 @@ class Store:
                 [(_vector(v), i) for i, v in zip(ids, vectors, strict=True)],
             )
 
+    def assign_stories(self) -> None:
+        """Give each new article the story of the most similar recent one, or a new story."""
+        with self._pool.connection() as connection:
+            new = connection.execute(
+                "SELECT id FROM articles WHERE story_id IS NULL AND embedding IS NOT NULL "
+                "ORDER BY published_at, id"
+            ).fetchall()
+            for row in cast(list[dict[str, Any]], new):
+                connection.execute(
+                    "UPDATE articles AS a SET story_id = coalesce(("
+                    "  SELECT first.id FROM articles AS first "
+                    "  WHERE first.id = first.story_id "
+                    "  AND abs(extract(epoch FROM first.published_at - a.published_at)) <= %s "
+                    "  AND 1 - (first.embedding <=> a.embedding) >= %s "
+                    "  ORDER BY first.embedding <=> a.embedding LIMIT 1"
+                    "), a.id) WHERE a.id = %s",
+                    (_STORY_WINDOW.total_seconds(), _SAME_STORY, row["id"]),
+                )
+
     def articles(self, filters: Filters | None = None, *, limit: int = 1000) -> list[Article]:
         """Articles matching every given filter, newest first."""
         conditions, values = (filters or Filters()).sql()
@@ -220,6 +261,8 @@ class Store:
                 **values,
                 "words": " or ".join(words),
                 "vector": None if vector is None else _vector(vector),
+                "min_relevance": _MIN_RELEVANCE,
+                "max_gap": _MAX_GAP_TO_BEST,
                 "candidates": _CANDIDATES,
                 "k": _RRF_K - 1,  # Positions start at 1.
                 "half_life": _HALF_LIFE_DAYS,
@@ -246,6 +289,20 @@ class Store:
         )
         return Overview(**totals, coins=[CoinSentiment(**row) for row in coins])
 
+    def trend(self, filters: Filters | None = None) -> list[DaySentiment]:
+        """The number of articles of each sentiment per day, oldest first."""
+        conditions, values = (filters or Filters()).sql()
+        rows = self._rows(
+            "SELECT (published_at AT TIME ZONE 'UTC')::date AS day, "
+            "count(*) FILTER (WHERE sentiment = 'bullish') AS bullish, "
+            "count(*) FILTER (WHERE sentiment = 'neutral') AS neutral, "
+            "count(*) FILTER (WHERE sentiment = 'bearish') AS bearish "
+            "FROM articles WHERE sentiment IS NOT NULL AND " + conditions + " "
+            "GROUP BY day ORDER BY day",
+            values,
+        )
+        return [DaySentiment(**row) for row in rows]
+
     def prune(self, retention_days: int) -> int:
         """Delete old articles, reports and chats, and return how many articles that were."""
         now = datetime.now(UTC)
@@ -267,6 +324,15 @@ class Store:
     def last_run(self) -> RunReport | None:
         rows = self._rows("SELECT report FROM runs ORDER BY finished_at DESC LIMIT 1")
         return RunReport.model_validate(rows[0]["report"]) if rows else None
+
+    def last_briefing(self, since: datetime) -> Briefing | None:
+        rows = self._rows(
+            "SELECT report->'briefing' AS briefing FROM runs "
+            "WHERE jsonb_typeof(report->'briefing') = 'object' AND finished_at >= %s "
+            "ORDER BY finished_at DESC LIMIT 1",
+            (since,),
+        )
+        return Briefing.model_validate(rows[0]["briefing"]) if rows else None
 
     def take_question(self, day_limit: int) -> bool:
         """Count one question against today's limit. False if the limit is used up."""

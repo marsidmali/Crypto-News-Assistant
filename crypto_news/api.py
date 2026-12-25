@@ -13,15 +13,20 @@ from pydantic import BaseModel, Field
 
 from crypto_news.assistant import MAX_QUESTION_LENGTH, Answer, AssistantError
 from crypto_news.config import bootstrap
-from crypto_news.models import Article, RunReport, Sentiment
+from crypto_news.models import Article, Briefing, RunReport, Sentiment, Story, group_stories
 from crypto_news.service import NewsService, QuestionLimitError
-from crypto_news.store import Filters, Overview, Store
+from crypto_news.store import DaySentiment, Filters, Overview, Store
 
 
 class Health(BaseModel):
     status: str
     questions_enabled: bool
     last_run: RunReport | None
+
+
+class Stories(BaseModel):
+    total: int
+    stories: list[Story]
 
 
 class Question(BaseModel):
@@ -85,18 +90,44 @@ def health(service: Service) -> Health:
     )
 
 
+SearchText = Annotated[
+    str | None, Query(max_length=200, description="Rank by relevance to this text")
+]
+
+
 @app.get("/articles")
 def articles(
     service: Service,
     filters: ArticleFilters,
-    q: Annotated[
-        str | None, Query(max_length=200, description="Rank by relevance to this text")
-    ] = None,
+    q: SearchText = None,
     limit: Annotated[int, Query(ge=1, le=200)] = 20,
 ) -> list[Article]:
     if q and q.strip():
         return service.engine.search(q, filters, limit=limit)
     return service.store.articles(filters, limit=limit)
+
+
+@app.get("/stories")
+def stories(
+    service: Service,
+    filters: ArticleFilters,
+    q: SearchText = None,
+    limit: Annotated[int, Query(ge=1, le=200)] = 20,
+) -> Stories:
+    """Articles grouped by event, so that a story from many sources appears once."""
+    found = articles(service, filters, q, limit=1000 if not (q and q.strip()) else 100)
+    grouped = group_stories(found)
+    return Stories(total=len(grouped), stories=grouped[:limit])
+
+
+@app.get("/briefing")
+def briefing(service: Service) -> Briefing | None:
+    return service.store.last_briefing(datetime.now(UTC) - timedelta(hours=36))
+
+
+@app.get("/trend")
+def trend(service: Service, filters: ArticleFilters) -> list[DaySentiment]:
+    return service.store.trend(filters)
 
 
 @app.get("/overview")

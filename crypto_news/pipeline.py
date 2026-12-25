@@ -7,11 +7,20 @@ from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 
 from crypto_news.analysis import analyse
+from crypto_news.briefing import write_briefing
 from crypto_news.config import Settings
 from crypto_news.feeds import fetch_all
-from crypto_news.models import ArticleAnalysis, FeedStatus, FetchedArticle, RunReport
+from crypto_news.models import (
+    ArticleAnalysis,
+    Briefing,
+    FeedStatus,
+    FetchedArticle,
+    RunReport,
+    Story,
+    group_stories,
+)
 from crypto_news.search import Embedder, LocalEmbedder, embedding_text
-from crypto_news.store import Store
+from crypto_news.store import Filters, Store
 
 logger = logging.getLogger(__name__)
 
@@ -19,6 +28,7 @@ PARALLEL_ANALYSES = 3
 
 Fetch = Callable[[], Awaitable[tuple[list[FeedStatus], list[FetchedArticle]]]]
 Analyse = Callable[[FetchedArticle, str], Awaitable[ArticleAnalysis]]
+Brief = Callable[[list[Story], str], Awaitable[Briefing | None]]
 
 
 class NoNewsSourceError(RuntimeError):
@@ -68,6 +78,17 @@ def embed_new(store: Store, embedder: Embedder) -> None:
         logger.exception("Could not embed %d articles", len(articles))
         return
     store.save_embeddings([article.id for article in articles], vectors)
+    store.assign_stories()
+
+
+async def _brief(store: Store, model: str, brief: Brief) -> Briefing | None:
+    since = datetime.now(UTC) - timedelta(days=1)
+    analysed = [article for article in store.articles(Filters(since=since)) if article.summary]
+    try:
+        return await brief(group_stories(analysed), model)
+    except Exception:
+        logger.exception("Could not write the briefing")
+        return None
 
 
 async def ingest(
@@ -76,6 +97,7 @@ async def ingest(
     *,
     fetch: Fetch = fetch_all,
     analyse: Analyse = analyse,
+    brief: Brief = write_briefing,
     embedder: Embedder | None = None,
 ) -> RunReport:
     statuses, fetched = await fetch()
@@ -102,6 +124,10 @@ async def ingest(
     if settings.embeddings_enabled:
         embed_new(store, embedder or LocalEmbedder())
 
+    briefing = (
+        await _brief(store, settings.llm_model, brief) if analysed and settings.llm_model else None
+    )
+
     store.prune(settings.retention_days)
     report = RunReport(
         finished_at=datetime.now(UTC),
@@ -109,6 +135,7 @@ async def ingest(
         analysed=analysed,
         analysis_error=analysis_error,
         feeds=statuses,
+        briefing=briefing,
     )
     store.save_run(report)
     return report

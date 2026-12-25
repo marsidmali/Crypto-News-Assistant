@@ -10,8 +10,8 @@ from crypto_news.api import ChatAnswer
 from crypto_news.assistant import MAX_QUESTION_LENGTH, Answer
 from crypto_news.client import ApiClient, ApiError
 from crypto_news.config import bootstrap
-from crypto_news.models import Article, RunReport, Sentiment
-from crypto_news.store import Overview
+from crypto_news.models import Briefing, RunReport, Sentiment, Story
+from crypto_news.store import DaySentiment, Overview
 
 PERIODS = {"24 hours": 1, "3 days": 3, "7 days": 7, "14 days": 14}
 SENTIMENTS: dict[Sentiment, str] = {
@@ -22,9 +22,8 @@ SENTIMENTS: dict[Sentiment, str] = {
 # Bullish and bearish, distinguishable with colour blindness.
 CHART_COLORS = {"light": ("#257de0", "#ec4647"), "dark": ("#338ced", "#eb6263")}
 CHART_COINS = 8
-PAGE_SIZE = 25
+PAGE_SIZE = 15
 MAX_LISTED = 200
-SEARCH_RESULTS = 50
 EXAMPLES = (
     "What were the biggest stories today?",
     "What is the latest on Bitcoin ETFs?",
@@ -52,39 +51,75 @@ def age(moment: datetime) -> str:
     return f"{minutes // (24 * 60)} days ago"
 
 
-def show_article(article: Article) -> None:
+def link(text: str, url: str) -> str:
+    return f"[{plain(text)}](<{url}>)"
+
+
+def show_story(story: Story) -> None:
+    article = story.article
     with st.container(border=True):
-        st.markdown(f"**[{plain(article.title)}](<{article.url}>)**")
         details = [f":gray[{plain(article.source)} · {age(article.published_at)}]"]
         if article.sentiment:
             details.append(SENTIMENTS[article.sentiment])
-        if article.coins:
-            details.append(f":gray[{plain(', '.join(article.coins))}]")
+        details += [f":gray-badge[{plain(coin)}]" for coin in article.coins[:4]]
         st.markdown(" ".join(details))
+        st.markdown(f"##### {link(article.title, article.url)}")
         st.markdown(plain(article.text))
+        others = {a.source: a for a in reversed(story.others) if a.source != article.source}
+        if others:
+            links = ", ".join(link(source, others[source].url) for source in sorted(others))
+            st.markdown(
+                f":gray[:material/newspaper: {len(story.sources)} sources. Also in] {links}"
+            )
 
 
-def show_sentiment_by_coin(overview: Overview) -> None:
-    leaning = [c for c in overview.coins if c.bullish or c.bearish]
-    leaning.sort(key=lambda c: c.bullish + c.bearish, reverse=True)
-    shown = leaning[:CHART_COINS]
-    if not shown:
-        return
-    coins = [c.coin for c in shown]
+def show_briefing(briefing: Briefing) -> None:
+    with st.container(border=True):
+        st.subheader("Today in 30 seconds")
+        st.markdown(plain(briefing.overview))
+        for topic in briefing.topics:
+            links = ", ".join(link(item.source, item.url) for item in topic.links)
+            st.markdown(f"- **{plain(topic.title)}**: {plain(topic.text)} :gray[Source:] {links}")
+        st.caption("Written by AI from this morning's articles.")
 
-    rows = [
-        {"Coin": c.coin, "Sentiment": name, "Articles": count, "position": side * count}
-        for c in shown
-        for name, count, side in (("Bullish", c.bullish, 1), ("Bearish", c.bearish, -1))
+
+def show_numbers(today: Overview, stories: int, report: RunReport) -> None:
+    bullish = sum(coin.bullish for coin in today.coins)
+    bearish = sum(coin.bearish for coin in today.coins)
+    working = sum(not feed.error for feed in report.feeds)
+    numbers = st.columns(4)
+    numbers[0].metric("Stories in 24 hours", stories, border=True)
+    numbers[1].metric(
+        "Leaning bullish",
+        f"{100 * bullish / (bullish + bearish):.0f}%" if bullish + bearish else "n/a",
+        help="Share of bullish mentions among all bullish and bearish ones in 24 hours.",
+        border=True,
+    )
+    numbers[2].metric(
+        "Most mentioned coin", today.coins[0].coin if today.coins else "n/a", border=True
+    )
+    numbers[3].metric("Sources working", f"{working} of {len(report.feeds)}", border=True)
+
+
+def show_sentiment_chart(title: str, note: str, rows: list[tuple[str, int, int]]) -> None:
+    """Bearish counts to the left and bullish ones to the right, for each (label, +, -) row."""
+    theme = "dark" if st.context.theme.type == "dark" else "light"
+    values = [
+        {"Label": label, "Sentiment": name, "Articles": count, "position": side * count}
+        for label, bullish, bearish in rows
+        for name, count, side in (("Bullish", bullish, 1), ("Bearish", bearish, -1))
         if count
     ]
-    theme = "dark" if st.context.theme.type == "dark" else "light"
-    base = alt.Chart(alt.InlineData(values=rows)).encode(
+    base = alt.Chart(alt.InlineData(values=values)).encode(
         x=alt.X("position:Q", axis=None),
-        y=alt.Y("Coin:N", sort=coins, axis=alt.Axis(title=None, ticks=False, domain=False)),
-        tooltip=["Coin:N", "Sentiment:N", "Articles:Q"],
+        y=alt.Y(
+            "Label:N",
+            sort=[label for label, _, _ in rows],
+            axis=alt.Axis(title=None, ticks=False, domain=False),
+        ),
+        tooltip=["Label:N", "Sentiment:N", "Articles:Q"],
     )
-    bars = base.mark_bar(size=18, cornerRadiusEnd=4).encode(
+    bars = base.mark_bar(size=16, cornerRadiusEnd=4).encode(
         color=alt.Color(
             "Sentiment:N",
             scale=alt.Scale(domain=["Bearish", "Bullish"], range=CHART_COLORS[theme][::-1]),
@@ -93,21 +128,32 @@ def show_sentiment_by_coin(overview: Overview) -> None:
     )
     ink = "#9c9c9c" if theme == "dark" else "#666666"
     text = base.encode(text="Articles:Q")
-    bullish = text.transform_filter("datum.position > 0").mark_text(align="left", dx=5, color=ink)
-    bearish = text.transform_filter("datum.position < 0").mark_text(align="right", dx=-5, color=ink)
-    st.subheader("Sentiment by coin")
-    st.caption("Number of bearish (left) and bullish (right) articles in the selection below.")
+    right = text.transform_filter("datum.position > 0").mark_text(align="left", dx=5, color=ink)
+    left = text.transform_filter("datum.position < 0").mark_text(align="right", dx=-5, color=ink)
+    st.markdown(f"##### {title}")
+    st.caption(note)
     st.altair_chart(
-        alt.layer(bars, bullish, bearish).properties(height=30 * len(coins) + 40), width="stretch"
+        alt.layer(bars, right, left).properties(height=26 * len(rows) + 40), width="stretch"
     )
     with st.expander("View as a table"):
-        st.dataframe([c.model_dump() for c in shown], hide_index=True)
+        table = [{"": label, "Bullish": up, "Bearish": down} for label, up, down in rows]
+        st.dataframe(table, hide_index=True)
 
 
-def show_last_run(report: RunReport) -> None:
+def show_charts(overview: Overview, trend: list[DaySentiment], coin: str | None) -> None:
+    leaning = [c for c in overview.coins if c.bullish or c.bearish]
+    leaning.sort(key=lambda c: c.bullish + c.bearish, reverse=True)
+    if leaning:
+        rows = [(c.coin, c.bullish, c.bearish) for c in leaning[:CHART_COINS]]
+        show_sentiment_chart("Sentiment by coin", "Bearish and bullish articles", rows)
+    days = [(f"{d.day:%d %b}", d.bullish, d.bearish) for d in trend if d.bullish or d.bearish]
+    if len(days) > 1:
+        about = f"Articles about {plain(coin)} per day" if coin else "All articles per day"
+        show_sentiment_chart("Sentiment over time", about, days)
+
+
+def show_problems(report: RunReport) -> None:
     failed = [feed for feed in report.feeds if feed.error]
-    working = len(report.feeds) - len(failed)
-    st.caption(f"Updated {age(report.finished_at)} from {working} of {len(report.feeds)} sources")
     if failed or report.analysis_error:
         with st.expander("Problems in the last update"):
             for feed in failed:
@@ -130,42 +176,40 @@ def _news(client: ApiClient) -> None:
     if not report:
         st.info("The first news is being collected. Reload the page in a minute.")
         return
-    show_last_run(report)
+    st.caption(f"Updated {age(report.finished_at)}")
+    show_numbers(client.overview(hours=24), client.stories(hours=24, limit=1).total, report)
+    if briefing := client.briefing():
+        show_briefing(briefing)
 
-    query = st.text_input("Search", placeholder="For example: stablecoin regulation", max_chars=200)
-    columns = st.columns(4)
-    hours = 24 * PERIODS[columns[0].selectbox("Published in the last", PERIODS, index=1)]
+    row = st.columns([3, 1, 1, 1, 1])
+    query = row[0].text_input(
+        "Search", placeholder="A topic, coin or event", max_chars=200, icon=":material/search:"
+    )
+    hours = 24 * PERIODS[row[1].selectbox("Period", PERIODS, index=1)]
     period = client.overview(hours=hours)
-    filters = {
-        "hours": hours,
-        "coin": columns[1].selectbox(
-            "Coin", [c.coin for c in period.coins], index=None, placeholder="All"
-        ),
-        "source": columns[2].selectbox("Source", period.sources, index=None, placeholder="All"),
-        "sentiment": columns[3].selectbox(
-            "Sentiment", list(SENTIMENTS), index=None, placeholder="All", format_func=str.capitalize
-        ),
-    }
+    coin = row[2].selectbox("Coin", [c.coin for c in period.coins], index=None, placeholder="All")
+    source = row[3].selectbox("Source", period.sources, index=None, placeholder="All")
+    sentiment = row[4].selectbox(
+        "Sentiment", list(SENTIMENTS), index=None, placeholder="All", format_func=str.capitalize
+    )
+    filters = {"hours": hours, "coin": coin, "source": source, "sentiment": sentiment}
 
     shown = st.session_state.setdefault("shown", PAGE_SIZE)
-    if query.strip():
-        articles = client.articles(q=query, limit=SEARCH_RESULTS, **filters)
-        total = len(articles)
-    else:
-        overview = client.overview(**filters)
-        articles = client.articles(limit=min(shown, MAX_LISTED), **filters)
-        total = overview.articles
-        show_sentiment_by_coin(overview)
-    if not articles:
-        st.info("No articles match. Try a longer period or fewer filters.")
-        return
-
-    st.subheader("1 article" if total == 1 else f"{total} articles")
-    for article in articles[:shown]:
-        show_article(article)
-    if shown < min(total, MAX_LISTED) and st.button("Show more"):
-        st.session_state.shown += PAGE_SIZE
-        st.rerun()
+    page = client.stories(q=query.strip() or None, limit=min(shown, MAX_LISTED), **filters)
+    news, charts = st.columns([2, 1], gap="large")
+    with charts:
+        show_charts(client.overview(**filters), client.trend(**filters), coin)
+        show_problems(report)
+    with news:
+        if not page.stories:
+            st.info("Nothing found. Try other words, a longer period or fewer filters.")
+            return
+        st.markdown("##### 1 story" if page.total == 1 else f"##### {page.total} stories")
+        for story in page.stories:
+            show_story(story)
+        if shown < min(page.total, MAX_LISTED) and st.button("Show more"):
+            st.session_state.shown += PAGE_SIZE
+            st.rerun()
 
 
 def show_answer(answer: Answer) -> None:

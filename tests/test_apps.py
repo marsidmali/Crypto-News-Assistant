@@ -15,7 +15,7 @@ from crypto_news import cli
 from crypto_news.api import app
 from crypto_news.client import ApiClient, ApiError
 from crypto_news.config import bootstrap, get_settings
-from crypto_news.models import ArticleAnalysis, FeedStatus, RunReport
+from crypto_news.models import ArticleAnalysis, Briefing, FeedStatus, Link, RunReport, Topic
 from crypto_news.store import Store
 
 APP = str(Path(__file__).parent.parent / "streamlit_app.py")
@@ -152,16 +152,41 @@ def test_news_page_shows_articles_and_neutralises_their_markup(web: None) -> Non
     text = " ".join(m.value for m in page.markdown)
     assert "BTC rose" in text
     assert r"Bitcoin \[rallies\]\(https\:\/\/evil\.test\) to \$90\,000" in text
-    assert "Updated 0 min ago from 1 of 2 sources" in [c.value for c in page.caption]
+    assert {m.label: m.value for m in page.metric} == {
+        "Stories in 24 hours": "2",
+        "Leaning bullish": "100%",
+        "Most mentioned coin": "BTC",
+        "Sources working": "1 of 2",
+    }
 
 
 def test_news_page_filters(web: None) -> None:
     page = AppTest.from_file(APP, default_timeout=30).run()
     page.selectbox[2].select("Decrypt").run()
-    assert "1 article" in [s.value for s in page.subheader]
+    assert "##### 1 story" in [m.value for m in page.markdown]
     page.text_input[0].input("nothing like this").run()
     assert not page.exception
-    assert page.info[0].value.startswith("No articles match")
+    assert page.info[0].value.startswith("Nothing found")
+
+
+def test_news_page_shows_the_briefing_and_every_source(
+    web: None, store: Store, make_article: MakeArticle
+) -> None:
+    link = Link(title="T", url="https://news.test/x", source="Decrypt")
+    briefing = Briefing(overview="A calm day.", topics=[Topic(title="A", text="B", links=[link])])
+    store.save_run(
+        RunReport(
+            finished_at=datetime.now(UTC), new_articles=1, analysed=1, feeds=[], briefing=briefing
+        )
+    )
+    store.add([make_article("c", source="The Block")])
+    store._rows("UPDATE articles SET story_id = 'a' WHERE id IN ('a', 'c')")
+    page = AppTest.from_file(APP, default_timeout=30).run()
+    assert not page.exception
+    text = " ".join(m.value for m in page.markdown)
+    assert r"A calm day\." in text and "[Decrypt](<https://news.test/x>)" in text
+    assert "2 sources" in text and "[The Block](<https://news.test/c>)" in text
+    assert "##### 2 stories" in text
 
 
 def test_ask_page_answers_and_keeps_the_conversation(web: None) -> None:

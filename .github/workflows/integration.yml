@@ -38,8 +38,9 @@ jobs:
             "SELECT count(*) FROM articles WHERE summary IS NOT NULL AND embedding IS NOT NULL")
           echo "$count analysed articles"
           [[ "$count" -eq "$MAX_ANALYSES_PER_RUN" ]]
-      - name: The daily file contains them
+      - name: The daily file contains them and a briefing
         run: |
           uv run --no-sync crypto-news export news.json
           jq --exit-status --argjson count "$MAX_ANALYSES_PER_RUN" \
-            '(.articles | length) == $count and all(.articles[]; .summary != "" and .excerpt == "")' news.json
+            '(.articles | length) == $count and all(.articles[]; .summary != "" and .excerpt == "")
+             and (.report.briefing.topics | length > 0)' news.json

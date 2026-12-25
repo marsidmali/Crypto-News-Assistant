@@ -1,5 +1,6 @@
 import asyncio
 from collections.abc import Callable, Sequence
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -10,7 +11,14 @@ from numpy.typing import NDArray
 
 from crypto_news import cli
 from crypto_news.config import Settings, get_settings
-from crypto_news.models import ArticleAnalysis, FeedStatus, FetchedArticle, RunReport
+from crypto_news.models import (
+    ArticleAnalysis,
+    Briefing,
+    FeedStatus,
+    FetchedArticle,
+    RunReport,
+    Story,
+)
 from crypto_news.pipeline import PARALLEL_ANALYSES, NoNewsSourceError, ingest
 from crypto_news.store import Store
 
@@ -38,9 +46,17 @@ class Analyst:
         return ArticleAnalysis(summary=f"About {article.id}", sentiment="bullish", coins=["BTC"])
 
 
-def collect(config: Settings, store: Store, fetch: Any, analyse: Any) -> RunReport:
+async def no_briefing(stories: list[Story], model: str) -> None:
+    return None
+
+
+def collect(
+    config: Settings, store: Store, fetch: Any, analyse: Any, brief: Any = no_briefing
+) -> RunReport:
     embedder = TopicEmbedder()
-    return asyncio.run(ingest(config, store, fetch=fetch, analyse=analyse, embedder=embedder))
+    return asyncio.run(
+        ingest(config, store, fetch=fetch, analyse=analyse, brief=brief, embedder=embedder)
+    )
 
 
 def test_a_run_stores_analyses_and_embeds_once(store: Store, make_article: MakeArticle) -> None:
@@ -55,6 +71,23 @@ def test_a_run_stores_analyses_and_embeds_once(store: Store, make_article: MakeA
     assert {a.summary for a in store.articles()} == {"About a", "About b"}
     assert store.without_embedding() == []
     assert store.last_run() == second
+
+
+def test_the_briefing_is_saved_and_its_failure_does_not_fail_the_run(
+    store: Store, make_article: MakeArticle
+) -> None:
+    async def write(stories: list[Story], model: str) -> Briefing:
+        return Briefing(overview=f"{len(stories)} story", topics=[])
+
+    async def fail(stories: list[Story], model: str) -> Briefing:
+        raise RuntimeError("no credit left")
+
+    since = datetime.now(UTC) - timedelta(hours=1)
+    collect(settings(), store, fetching(make_article("a")), Analyst(), write)
+    collect(settings(), store, fetching(make_article("b", "Ethereum")), Analyst(), fail)
+    briefing = store.last_briefing(since)
+    assert briefing and briefing.overview == "1 story"
+    assert store.last_briefing(datetime.now(UTC)) is None
 
 
 def test_the_analysis_limit_favours_new_articles_and_catches_up_later(

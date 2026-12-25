@@ -86,6 +86,7 @@ class Article(BaseModel):
     summary: str | None = None
     sentiment: Sentiment | None = None
     coins: list[str] = []
+    story_id: str | None = None
 
     @property
     def text(self) -> str:
@@ -103,6 +104,46 @@ class FetchedArticle(Article):
     body: str = ""
 
 
+class Story(BaseModel):
+    """Articles from any number of sources about the same event."""
+
+    article: Article
+    others: list[Article] = []
+
+    @property
+    def sources(self) -> set[str]:
+        return {self.article.source, *(article.source for article in self.others)}
+
+
+def group_stories(articles: list[Article]) -> list[Story]:
+    """Group articles by event, in the order of each event's first article."""
+    groups: dict[str, list[Article]] = {}
+    for article in articles:
+        groups.setdefault(article.story_id or article.id, []).append(article)
+    stories = []
+    for group in groups.values():
+        lead = next((article for article in group if article.summary), group[0])
+        stories.append(Story(article=lead, others=[a for a in group if a is not lead]))
+    return stories
+
+
+class Link(BaseModel):
+    title: str
+    url: str
+    source: str
+
+
+class Topic(BaseModel):
+    title: str
+    text: str
+    links: list[Link]
+
+
+class Briefing(BaseModel):
+    overview: str
+    topics: list[Topic]
+
+
 class FeedStatus(BaseModel):
     source: str
     articles: int = 0
@@ -115,3 +156,4 @@ class RunReport(BaseModel):
     analysed: int
     analysis_error: str | None = None
     feeds: list[FeedStatus]
+    briefing: Briefing | None = None

@@ -8,11 +8,13 @@ from uuid import UUID
 import httpx
 from pydantic import TypeAdapter
 
-from crypto_news.api import ChatAnswer, Health
-from crypto_news.models import Article
-from crypto_news.store import Overview
+from crypto_news.api import ChatAnswer, Health, Stories
+from crypto_news.models import Article, Briefing
+from crypto_news.store import DaySentiment, Overview
 
 _ARTICLES = TypeAdapter(list[Article])
+_BRIEFING = TypeAdapter(Briefing | None)
+_TREND = TypeAdapter(list[DaySentiment])
 UNAVAILABLE = "The news service cannot be reached. Try again in a minute."
 
 
@@ -65,6 +67,15 @@ class ApiClient:
 
     def articles(self, **filters: Any) -> list[Article]:
         return _ARTICLES.validate_json(self._get("/articles", **filters))
+
+    def stories(self, **filters: Any) -> Stories:
+        return Stories.model_validate_json(self._get("/stories", **filters))
+
+    def briefing(self) -> Briefing | None:
+        return _BRIEFING.validate_json(self._get("/briefing"))
+
+    def trend(self, **filters: Any) -> list[DaySentiment]:
+        return _TREND.validate_json(self._get("/trend", **filters))
 
     def overview(self, **filters: Any) -> Overview:
         return Overview.model_validate_json(self._get("/overview", **filters))
