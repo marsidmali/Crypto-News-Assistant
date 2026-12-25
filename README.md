@@ -12,7 +12,7 @@ models with [Ollama](https://ollama.com), using **Gemma 4 12B** by default.
 - **Today in 30 seconds**: a short AI briefing of the morning's most important stories.
 - **News feed**: AI summaries with filters by coin, source and sentiment. An event that several sources report
   appears once, with all of them.
-- **Search** by words and by meaning, so that "hack" also finds "attackers drain a bridge".
+- **Search** by words and by meaning, so that "stolen funds" also finds "Coinbase confirms exploit".
 - **Sentiment** by coin and over time.
 - **Ask the news**: a chat assistant that searches the articles and cites them.
 - **JSON API** with interactive documentation.
