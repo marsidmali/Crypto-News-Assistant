@@ -119,7 +119,7 @@ _assistant = Agent(
         "the question is about a price or a move. Base every claim on what they return, not on "
         "what you remember.\n"
         "- Cite each claim from the news with the number of the article it comes from, like [3] "
-        "or [3, 7]. Prices have no number: say that they are from Binance.\n"
+        "or [3, 7]. Only prices that you looked up are from Binance: say so, without a number.\n"
         "- If asked why a price moved, look up both. Name something as the reason only if an "
         "article does.\n"
         "- If the articles do not answer the question, or are too old for it, say so plainly.\n"
