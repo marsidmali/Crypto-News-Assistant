@@ -1,10 +1,14 @@
 """The API and the web app, running on a real database and Pydantic AI's offline test model."""
 
 import runpy
+import time
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from functools import cache
 from pathlib import Path
+from threading import Event
+from typing import Any
+from uuid import UUID
 
 import httpx
 import pytest
@@ -292,16 +296,50 @@ def test_page_works_without_prices(web: None, monkeypatch: pytest.MonkeyPatch) -
     assert not page.get("bidi_component")
 
 
+def wait_for_answer(page: AppTest) -> None:
+    while any(caption.value.startswith("Reading the news") for caption in page.caption):
+        time.sleep(0.1)
+        page.run()
+    assert not page.exception
+
+
+def new_chat_buttons(page: AppTest) -> list[Any]:
+    return [button for button in page.button if button.label == "New chat"]
+
+
 def test_the_assistant_answers_on_the_page_and_keeps_the_conversation(web: None) -> None:
     page = open_page()
+    assert not new_chat_buttons(page)
     page.chat_input[0].set_value("What happened?").run()
-    assert not page.exception
+    wait_for_answer(page)
     assert [m.name for m in page.chat_message] == ["user", "assistant"]
     assert "Live prices from Binance." in [caption.value for caption in page.caption]
     page.chat_input[0].set_value("And then?").run()
+    wait_for_answer(page)
     assert len(page.chat_message) == 4
     page.chat_input[0].set_value("One more?").run()
+    wait_for_answer(page)
     assert page.error[0].value.startswith("Today's question limit")
+
+    new_chat_buttons(page)[0].click().run()
+    assert not page.chat_message and not new_chat_buttons(page)
+
+
+def test_a_slow_answer_does_not_block_the_page(web: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    answered = Event()
+
+    def think(self: ApiClient, question: str, conversation_id: UUID | None) -> None:
+        answered.wait(20)
+
+    monkeypatch.setattr(ApiClient, "ask", think)
+    page = open_page()
+    page.button_group(key="example").select("What were the biggest stories today?").run()
+    assert not page.exception
+    assert [m.name for m in page.chat_message] == ["user", "assistant"]
+    assert page.chat_input[0].disabled
+    new_chat_buttons(page)[0].click().run()
+    assert not page.chat_message and not page.chat_input[0].disabled
+    answered.set()
 
 
 def test_the_assistant_is_disabled_without_a_model(
