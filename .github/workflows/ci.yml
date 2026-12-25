@@ -38,10 +38,16 @@ jobs:
       - name: The app starts from a fresh clone and shows the sample news
         run: |
           docker compose up --build --detach
-          for address in localhost:8501/_stcore/health localhost:8000/health; do
-            curl --fail --silent --show-error --retry 30 --retry-delay 2 --retry-all-errors \
-              "http://$address" || { docker compose logs; exit 1; }
-          done
-          docker compose wait samples
-          curl --fail --silent "localhost:8000/articles?q=hack&hours=100" | grep --quiet Sample ||
-            { docker compose logs samples api; exit 1; }
+          expect() { # URL TEXT
+            for _ in $(seq 45); do
+              curl --silent --max-time 5 "$1" | grep --quiet "$2" && return
+              sleep 2
+            done
+            echo "::error::$1 did not answer with: $2"
+            docker compose ps --all
+            docker compose logs
+            exit 1
+          }
+          expect "localhost:8501/_stcore/health" "ok"
+          expect "localhost:8000/health" "ok"
+          expect "localhost:8000/articles?q=hack&hours=100" "Sample"
