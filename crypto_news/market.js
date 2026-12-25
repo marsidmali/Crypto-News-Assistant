@@ -1,7 +1,7 @@
 // Moves the strip of prices slowly to the left, without an end. It stops while the visitor points at
 // it, and can be scrolled, swiped or dragged. A click on a card picks its coin.
 const PIXELS_PER_SECOND = 25;
-const RESUME_AFTER_MS = 1500;
+const SWIPE_MS = 1500;
 const DRAG_PIXELS = 5;
 
 export default function ({ data, parentElement, setTriggerValue }) {
@@ -15,7 +15,8 @@ export default function ({ data, parentElement, setTriggerValue }) {
   const events = new AbortController();
   const options = { signal: events.signal };
   let position = before;
-  let paused = strip.matches(":hover");
+  // Touch screens still report the card that was tapped last as hovered.
+  let paused = window.matchMedia("(hover: hover)").matches && strip.matches(":hover");
   let pressedAt = null;
   let dragging = false;
   let last = performance.now();
@@ -32,18 +33,19 @@ export default function ({ data, parentElement, setTriggerValue }) {
     clearTimeout(timer);
     paused = true;
   };
-  const resume = (delay) => {
+  const resume = (event) => {
     clearTimeout(timer);
+    // A swipe goes on for a moment after the finger has left.
     timer = setTimeout(() => {
       position = strip.scrollLeft;
       paused = false;
-    }, delay);
+    }, event.pointerType === "mouse" ? 0 : SWIPE_MS);
   };
 
   strip.addEventListener("pointerenter", pause, options);
-  strip.addEventListener("pointerleave", () => {
+  strip.addEventListener("pointerleave", (event) => {
     pressedAt = null;
-    resume(RESUME_AFTER_MS);
+    resume(event);
   }, options);
   strip.addEventListener("pointerdown", (event) => {
     dragging = false;
@@ -58,9 +60,9 @@ export default function ({ data, parentElement, setTriggerValue }) {
     pressedAt = event.clientX;
   }, options);
   for (const type of ["pointerup", "pointercancel"]) {
-    strip.addEventListener(type, () => {
+    strip.addEventListener(type, (event) => {
       pressedAt = null;
-      if (!strip.matches(":hover")) resume(RESUME_AFTER_MS);
+      if (!strip.matches(":hover")) resume(event);
     }, options);
   }
   strip.addEventListener("click", (event) => {
