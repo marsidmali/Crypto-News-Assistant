@@ -1,4 +1,4 @@
-"""The daily edition: a public file with the analysed news, which every installation can read."""
+"""The edition: a public file with the analysed news, which every installation can read."""
 
 import logging
 from datetime import UTC, datetime, timedelta
@@ -15,6 +15,7 @@ from crypto_news.store import Filters, Store
 logger = logging.getLogger(__name__)
 
 FRESH = timedelta(hours=24)
+BRIEFING_LIFETIME = timedelta(hours=36)
 
 
 class Edition(BaseModel):
@@ -32,6 +33,9 @@ def export_edition(store: Store) -> Edition | None:
         for a in store.articles()
         if a.summary
     ]
+    if not report.briefing:
+        briefing = store.last_briefing(datetime.now(UTC) - BRIEFING_LIFETIME)
+        report = report.model_copy(update={"briefing": briefing})
     return Edition(report=report, articles=articles)
 
 
@@ -66,16 +70,16 @@ async def refresh(
     embedder: Embedder | None,
     transport: httpx.BaseTransport | None = None,
 ) -> None:
-    """Read the daily edition. Without a current one, collect the headlines directly."""
+    """Read the published edition. Without a current one, collect the headlines directly."""
     try:
         edition = download_edition(settings.news_url, transport)
         count = import_edition(store, edition, settings.retention_days)
-        logger.info("%d new articles in the daily edition", count)
+        logger.info("%d new articles in the edition", count)
         store.prune(settings.retention_days)
         if embedder:
             embed_new(store, embedder)
     except (httpx.HTTPError, ValueError) as error:
-        logger.warning("No daily edition: %s", error)
+        logger.warning("No edition: %s", error)
     if not store.articles(Filters(since=datetime.now(UTC) - FRESH), limit=1):
         headlines_only = settings.model_copy(update={"llm_model": None})
         await ingest(headlines_only, store, embedder=embedder)

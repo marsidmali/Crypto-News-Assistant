@@ -120,7 +120,7 @@ def main() -> None:
     )
     ask_parser = commands.add_parser("ask", help="answer a question from the collected news")
     ask_parser.add_argument("question")
-    commands.add_parser("refresh", help="read the daily edition, or the headlines without one")
+    commands.add_parser("refresh", help="read the published news, or the headlines without it")
     export_parser = commands.add_parser("export", help="write the analysed news to a file")
     export_parser.add_argument("path", type=Path)
     serve_parser = commands.add_parser("serve", help="run the API or the web app")

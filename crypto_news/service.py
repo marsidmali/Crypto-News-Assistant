@@ -17,7 +17,7 @@ from crypto_news.store import Store, StoredConversation
 logger = logging.getLogger(__name__)
 
 _ARTICLES = TypeAdapter(list[Article])
-REFRESH_SECONDS = 3600
+REFRESH_SECONDS = 900
 
 
 class QuestionLimitError(AssistantError):
@@ -32,7 +32,7 @@ class NewsService:
         self.engine = SearchEngine(store, self._embedder)
 
     async def keep_fresh(self) -> None:
-        """Look for newer news now and every hour."""
+        """Look for newer news now and every few minutes."""
         while True:
             try:
                 # In a thread of its own, because embedding would block the event loop.

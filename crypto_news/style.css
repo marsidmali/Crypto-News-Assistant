@@ -1,0 +1,43 @@
+.stMainBlockContainer {
+  padding-top: 4rem;
+}
+
+.stApp {
+  background: radial-gradient(60rem 30rem at 15% -10%, #1c2a5a 0%, transparent 70%),
+    radial-gradient(50rem 28rem at 95% 0%, #0f3f45 0%, transparent 65%), #0b1120;
+}
+
+.stApp h1 {
+  background: linear-gradient(90deg, #a9b6ff, #3ddbb8);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  width: fit-content;
+}
+
+[class*="st-key-story-"],
+[class*="st-key-briefing"],
+[data-testid="stMetric"] {
+  background: rgb(20 29 50 / 75%);
+}
+
+[class*="st-key-briefing"] {
+  border-color: #4a5bb8;
+}
+
+[class*="st-key-story-"] {
+  border-left-width: 3px;
+  transition: border-color 0.15s;
+}
+
+[class*="st-key-story-"]:hover {
+  border-color: #4a5bb8;
+}
+
+[class*="st-key-story-bullish"] {
+  border-left-color: #00a888;
+}
+
+[class*="st-key-story-bearish"] {
+  border-left-color: #eb6263;
+}

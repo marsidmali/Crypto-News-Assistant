@@ -4,6 +4,9 @@ import re
 from datetime import UTC, datetime
 
 import altair as alt
+
+# Altair fails if another visitor's thread is still importing pandas, so import it up front.
+import pandas as pd
 import streamlit as st
 
 from crypto_news.api import ChatAnswer
@@ -15,12 +18,13 @@ from crypto_news.store import DaySentiment, Overview
 
 PERIODS = {"24 hours": 1, "3 days": 3, "7 days": 7, "14 days": 14}
 SENTIMENTS: dict[Sentiment, str] = {
-    "bullish": ":blue-badge[▲ Bullish]",
+    "bullish": ":green-badge[▲ Bullish]",
     "neutral": ":gray-badge[● Neutral]",
     "bearish": ":red-badge[▼ Bearish]",
 }
-# Bullish and bearish, distinguishable with colour blindness.
-CHART_COLORS = {"light": ("#257de0", "#ec4647"), "dark": ("#338ced", "#eb6263")}
+# With arrows, labels and sides, these also work for colour-blind readers.
+BULLISH_COLOR, BEARISH_COLOR = "#00a888", "#eb6263"
+LABEL_COLOR = "#a5b1c7"
 CHART_COINS = 8
 PAGE_SIZE = 15
 MAX_LISTED = 200
@@ -57,7 +61,7 @@ def link(text: str, url: str) -> str:
 
 def show_story(story: Story) -> None:
     article = story.article
-    with st.container(border=True):
+    with st.container(border=True, key=f"story-{article.sentiment}-{article.id}"):
         details = [f":gray[{plain(article.source)} · {age(article.published_at)}]"]
         if article.sentiment:
             details.append(SENTIMENTS[article.sentiment])
@@ -74,13 +78,13 @@ def show_story(story: Story) -> None:
 
 
 def show_briefing(briefing: Briefing) -> None:
-    with st.container(border=True):
+    with st.container(border=True, key="briefing"):
         st.subheader("Today in 30 seconds")
         st.markdown(plain(briefing.overview))
         for topic in briefing.topics:
             links = ", ".join(link(item.source, item.url) for item in topic.links)
             st.markdown(f"- **{plain(topic.title)}**: {plain(topic.text)} :gray[Source:] {links}")
-        st.caption("Written by AI from this morning's articles.")
+        st.caption("Written by AI from today's articles.")
 
 
 def show_numbers(today: Overview, stories: int, report: RunReport) -> None:
@@ -103,7 +107,6 @@ def show_numbers(today: Overview, stories: int, report: RunReport) -> None:
 
 def show_sentiment_chart(title: str, note: str, rows: list[tuple[str, int, int]]) -> None:
     """Bearish counts to the left and bullish ones to the right, for each (label, +, -) row."""
-    theme = "dark" if st.context.theme.type == "dark" else "light"
     values = [
         {"Label": label, "Sentiment": name, "Articles": count, "position": side * count}
         for label, bullish, bearish in rows
@@ -122,21 +125,22 @@ def show_sentiment_chart(title: str, note: str, rows: list[tuple[str, int, int]]
     bars = base.mark_bar(size=16, cornerRadiusEnd=4).encode(
         color=alt.Color(
             "Sentiment:N",
-            scale=alt.Scale(domain=["Bearish", "Bullish"], range=CHART_COLORS[theme][::-1]),
+            scale=alt.Scale(domain=["Bearish", "Bullish"], range=[BEARISH_COLOR, BULLISH_COLOR]),
             legend=alt.Legend(title=None, orient="top"),
         )
     )
-    ink = "#9c9c9c" if theme == "dark" else "#666666"
     text = base.encode(text="Articles:Q")
-    right = text.transform_filter("datum.position > 0").mark_text(align="left", dx=5, color=ink)
-    left = text.transform_filter("datum.position < 0").mark_text(align="right", dx=-5, color=ink)
+    right = text.mark_text(align="left", dx=5, color=LABEL_COLOR)
+    left = text.mark_text(align="right", dx=-5, color=LABEL_COLOR)
+    right = right.transform_filter("datum.position > 0")
+    left = left.transform_filter("datum.position < 0")
     st.markdown(f"##### {title}")
     st.caption(note)
     chart = alt.layer(bars, right, left).properties(height=alt.Step(26))
     st.altair_chart(chart, width="stretch", height="content")
     with st.expander("View as a table"):
         table = [{"": label, "Bullish": up, "Bearish": down} for label, up, down in rows]
-        st.dataframe(table, hide_index=True)
+        st.dataframe(pd.DataFrame(table), hide_index=True)
 
 
 def show_charts(overview: Overview, trend: list[DaySentiment], coin: str | None) -> None:

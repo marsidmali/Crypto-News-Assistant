@@ -1,14 +1,16 @@
-# Collects and analyses the news every morning, and publishes it as the file news.json of the release
-# "news". Every installation reads it from there.
-name: Daily news
+# Collects and analyses the news, and publishes it as the file news.json of the release "news".
+# Every installation reads it from there.
+name: Update news
 
 on:
   schedule:
-    - cron: "17 3 * * *"
+    # 9:07, 12:07, 15:07 and 18:07
+    - cron: "7 9-18/3 * * *"
+      timezone: Europe/Athens
   workflow_dispatch:
 
 concurrency:
-  group: daily-news
+  group: update-news
 
 permissions:
   contents: write
@@ -16,7 +18,7 @@ permissions:
 jobs:
   publish:
     runs-on: ubuntu-latest
-    timeout-minutes: 150
+    timeout-minutes: 120
     services:
       postgres:
         image: pgvector/pgvector:pg17
@@ -29,8 +31,8 @@ jobs:
       DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres
       NEWS_URL: https://github.com/${{ github.repository }}/releases/download/news/news.json
       LLM_MODEL: ollama:gemma4:12b
-      MAX_ANALYSES_PER_RUN: 45
-      MAX_ANALYSIS_MINUTES: 100
+      MAX_ANALYSES_PER_RUN: 30
+      MAX_ANALYSIS_MINUTES: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
@@ -46,6 +48,6 @@ jobs:
         run: |
           uv run --no-sync crypto-news export news.json
           gh release view news >/dev/null 2>&1 ||
-            gh release create news --prerelease --title "Daily news" \
-              --notes "The analysed news of the last days, updated every morning."
+            gh release create news --prerelease --title "Latest news" \
+              --notes "The analysed news of the last days, updated four times a day."
           gh release upload news news.json --clobber

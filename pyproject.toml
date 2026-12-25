@@ -11,6 +11,7 @@ dependencies = [
     "feedparser>=6.0.14",
     "httpx>=0.29",
     "numpy>=2.4",
+    "pandas>=2.2",
     "psycopg[binary,pool]>=3.3",
     "pydantic>=2.14",
     "pydantic-ai-slim[anthropic,openai]>=2.84,<3",
@@ -59,5 +60,5 @@ strict = true
 files = ["crypto_news", "streamlit_app.py"]
 
 [[tool.mypy.overrides]]
-module = ["feedparser.*"]
+module = ["feedparser.*", "pandas.*"]
 ignore_missing_imports = true

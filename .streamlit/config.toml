@@ -3,22 +3,23 @@ gatherUsageStats = false
 
 [client]
 toolbarMode = "minimal"
+showErrorDetails = "none"
 
 [theme]
-baseRadius = "medium"
+base = "dark"
+primaryColor = "#7c8cff"
+backgroundColor = "#0b1120"
+secondaryBackgroundColor = "#162036"
+textColor = "#e8edf6"
+borderColor = "#26324d"
+linkColor = "#a9b6ff"
 linkUnderline = false
-headingFontSizes = ["2.25rem", "1.5rem", "1.25rem", "1.15rem", "1.05rem", "1rem"]
+baseRadius = "large"
+headingFontSizes = ["2.5rem", "1.5rem", "1.25rem", "1.15rem", "1.05rem", "1rem"]
 
-[theme.light]
-primaryColor = "#257de0"
-backgroundColor = "#ffffff"
-secondaryBackgroundColor = "#f4f6f9"
-textColor = "#191919"
-borderColor = "#e3e7ed"
-
-[theme.dark]
-primaryColor = "#338ced"
-backgroundColor = "#11151c"
-secondaryBackgroundColor = "#1a2029"
-textColor = "#efefef"
-borderColor = "#2b333f"
+greenTextColor = "#3ddbb8"
+greenBackgroundColor = "#0e3833"
+redTextColor = "#ff9596"
+redBackgroundColor = "#43202a"
+grayTextColor = "#a5b1c7"
+grayBackgroundColor = "#1f2a42"
