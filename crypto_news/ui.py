@@ -1,7 +1,10 @@
 """The web app's page: prices, the briefing, the assistant and the news."""
 
 import re
+import time
 from collections.abc import Collection, Sequence
+from concurrent.futures import Future, ThreadPoolExecutor
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from html import escape
 from importlib.resources import as_file, files
@@ -43,7 +46,8 @@ LABEL_COLOR = "#a5b1c7"
 CHART_COINS = 8
 PAGE_SIZE = 15
 MAX_LISTED = 200
-CHAT_HEIGHT = 420
+CHAT_HEIGHT = 380
+USER_ICON, ASSISTANT_ICON = ":material/person:", ":material/auto_awesome:"
 EXAMPLES = (
     "What were the biggest stories today?",
     "Why did Bitcoin's price move today?",
@@ -450,43 +454,79 @@ def show_answer(answer: Answer) -> None:
         st.caption("This answer names no sources, so check it before you rely on it.")
 
 
+@dataclass
+class Exchange:
+    """A question, and its answer or what went wrong once that is known."""
+
+    question: str
+    answer: Future[ChatAnswer]
+    asked_at: float = field(default_factory=time.monotonic)
+
+
+def _ask(client: ApiClient, widget: str) -> None:
+    question, chat = st.session_state[widget], st.session_state["chat-history"]
+    answered = [e.answer.result() for e in chat if e.answer.done() and not e.answer.exception()]
+    conversation_id = answered[-1].conversation_id if answered else None
+    # In the background, so that the page keeps reacting.
+    thread = ThreadPoolExecutor(1)
+    chat.append(Exchange(question, thread.submit(client.ask, question, conversation_id)))
+    thread.shutdown(wait=False)
+
+
+def _start_new_chat() -> None:
+    st.session_state["chat-history"] = []
+
+
 @st.fragment
 def show_chat(client: ApiClient, enabled: bool) -> None:
+    chat: list[Exchange] = st.session_state.setdefault("chat-history", [])
     with st.container(border=True, key="chat"):
-        st.subheader("Ask the assistant")
-        history: list[tuple[str, ChatAnswer]] = st.session_state.setdefault("history", [])
-        messages = st.container(height=CHAT_HEIGHT if history else "content", border=False)
-        question = st.chat_input(
+        with st.container(
+            horizontal=True, horizontal_alignment="distribute", vertical_alignment="center"
+        ):
+            st.subheader("Ask the assistant", width="content")
+            if chat:
+                icon_name = ":material/edit_square:"
+                st.button("New chat", icon=icon_name, type="tertiary", on_click=_start_new_chat)
+        with st.container(height=CHAT_HEIGHT if chat else "content", border=False):
+            for exchange in chat:
+                st.chat_message("user", avatar=USER_ICON).markdown(plain(exchange.question))
+                with st.chat_message("assistant", avatar=ASSISTANT_ICON):
+                    show_exchange(exchange)
+            if not chat:
+                st.pills(
+                    "Try one of these",
+                    EXAMPLES,
+                    key="example",
+                    disabled=not enabled,
+                    on_change=_ask,
+                    args=(client, "example"),
+                )
+        st.chat_input(
             "Ask about crypto news" if enabled else "Needs a language model, see the README",
+            key="question",
             max_chars=MAX_QUESTION_LENGTH,
-            disabled=not enabled,
+            disabled=not enabled or any(not exchange.answer.done() for exchange in chat),
+            on_submit=_ask,
+            args=(client, "question"),
         )
-        if history and st.button("New conversation", type="tertiary"):
-            history.clear()
-            st.rerun()
-        with messages:
-            for past_question, answer in history:
-                st.chat_message("user").markdown(plain(past_question))
-                with st.chat_message("assistant"):
-                    show_answer(answer)
-            if not history and not question:
-                question = st.pills("Try one of these", EXAMPLES, disabled=not enabled)
-            if question:
-                _answer(client, question, history)
         st.caption(
             "Answers use the articles and live prices, and can be wrong. Not financial advice."
         )
 
 
-def _answer(client: ApiClient, question: str, history: list[tuple[str, ChatAnswer]]) -> None:
-    st.chat_message("user").markdown(plain(question))
-    with st.chat_message("assistant"):
-        try:
-            with st.spinner("Reading the news…"):
-                conversation_id = history[-1][1].conversation_id if history else None
-                answer = client.ask(question, conversation_id)
-        except ApiError as error:
-            st.error(str(error))
-            return
-        show_answer(answer)
-    history.append((question, answer))
+def show_exchange(exchange: Exchange) -> None:
+    if not exchange.answer.done():
+        show_progress(exchange)
+        return
+    try:
+        show_answer(exchange.answer.result())
+    except ApiError as error:
+        st.error(str(error))
+
+
+@st.fragment(run_every=1)
+def show_progress(exchange: Exchange) -> None:
+    if exchange.answer.done():
+        st.rerun()
+    st.caption(f"Reading the news… {time.monotonic() - exchange.asked_at:.0f} s")

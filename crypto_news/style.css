@@ -18,15 +18,25 @@
 }
 
 [class*="st-key-story-"],
-[class*="st-key-briefing"],
-[class*="st-key-chat"],
+.st-key-briefing,
+.st-key-chat,
 [data-testid="stMetric"] {
   background: rgb(20 29 50 / 75%);
 }
 
-[class*="st-key-briefing"],
-[class*="st-key-chat"] {
+.st-key-briefing,
+.st-key-chat {
   border-color: #4a5bb8;
+}
+
+.st-key-chat [data-testid="stChatMessage"] {
+  gap: 0.6rem;
+  padding: 0.6rem 0.75rem;
+}
+
+.st-key-chat [data-testid="stChatMessage"] :is(p, li, h1, h2, h3, h4, h5) {
+  font-size: 0.9rem;
+  line-height: 1.5;
 }
 
 [class*="st-key-story-"] {
