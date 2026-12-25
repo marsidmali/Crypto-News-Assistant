@@ -10,7 +10,7 @@ Sentiment = Literal["bullish", "neutral", "bearish"]
 
 MAX_SUMMARY_LENGTH = 600
 
-# Models, small ones above all, sometimes give a coin's name when asked for its ticker.
+# Models sometimes return a coin's name instead of its ticker.
 _TICKERS = {
     "AVALANCHE": "AVAX",
     "BITCOIN": "BTC",
@@ -55,7 +55,7 @@ def _end_at_a_sentence(text: str) -> str:
 class ArticleAnalysis(BaseModel):
     """What the LLM extracts from one article."""
 
-    # No max_length: a server that enforces it would cut the text in the middle of a sentence.
+    # No max_length: enforcing it on the server would cut a sentence in the middle.
     summary: Annotated[str, AfterValidator(_end_at_a_sentence)] = Field(
         description="At most 60 words, in your own words: what happened and why it matters."
     )

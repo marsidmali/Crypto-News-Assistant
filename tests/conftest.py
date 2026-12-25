@@ -13,7 +13,6 @@ from pydantic_ai import models
 from crypto_news.models import FetchedArticle
 from crypto_news.store import Store
 
-# No test may reach a real, billed model.
 models.ALLOW_MODEL_REQUESTS = False
 
 MakeArticle = Callable[..., FetchedArticle]
@@ -38,7 +37,6 @@ def postgres(tmp_path_factory: pytest.TempPathFactory) -> Iterator[str]:
     if not (url := os.environ.get("TEST_DATABASE_URL")):
         import pgserver
 
-        # Never in a fixed folder: Windows cannot restart a server whose test run was killed.
         server = pgserver.get_server(tmp_path_factory.mktemp("postgres"), cleanup_mode="stop")
         url = server.get_uri()
     name = f"test_{uuid4().hex}"

@@ -1,129 +1,125 @@
 # Crypto News Assistant
 
 [![CI](https://github.com/marsidmali/Crypto-News-Assistant/actions/workflows/ci.yml/badge.svg)](https://github.com/marsidmali/Crypto-News-Assistant/actions/workflows/ci.yml)
-[![Update news](https://github.com/marsidmali/Crypto-News-Assistant/actions/workflows/update-news.yml/badge.svg)](https://github.com/marsidmali/Crypto-News-Assistant/actions/workflows/update-news.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-Collects crypto news from ten publishers every three hours, has a language model summarise each
-article and judge its sentiment, and answers questions with links to the articles it used.
+An AI pipeline that follows crypto news around the clock. It collects articles from ten publishers,
+summarises each one, judges its likely market effect, and answers questions with links to its sources.
+It runs on open models with [Ollama](https://ollama.com), using **Gemma 4 12B** by default.
+
+## Features
+
+- **News feed**: AI summaries with search and filters by coin, source and sentiment.
+- **Sentiment by coin**: which coins get good or bad news in a period.
+- **Ask the news**: a chat assistant that searches the articles and cites them.
+- **JSON API** with interactive documentation.
+- **Scheduled collection** that keeps working when a source is down.
+
+## Architecture
 
 ```mermaid
 flowchart LR
-    feeds[10 RSS feeds] --> job[Scheduled job<br>GitHub Actions]
-    gemma[Gemma 4 12B<br>on the same machine] <--> job
-    job --> db[(PostgreSQL<br>+ pgvector)]
+    feeds[RSS feeds] --> collector[Collector]
+    collector <--> ollama[Gemma 4<br>on Ollama]
+    collector --> db[(PostgreSQL<br>+ pgvector)]
     db <--> api[FastAPI<br>+ AI agent]
-    llm[Hosted LLM] <--> api
+    api <--> llm[Gemma 4]
     api <--> ui[Streamlit]
 ```
 
-## What is in it
-
-| Part | Where | What it does |
+| Component | Technology | Role |
 |---|---|---|
-| Collection | `feeds.py`, `pipeline.py` | Reads RSS concurrently. A failing source is reported and never stops the others. |
-| Analysis | `analysis.py` | Pydantic AI returns a validated summary, sentiment and coins. |
-| Storage | `store.py`, `migrations/` | PostgreSQL with versioned migrations. |
-| Search | `store.py` | One query fuses full-text and vector search, and favours recent news. |
-| Assistant | `assistant.py` | An agent that searches the news and cites it. Invented citations are removed. |
-| API | `api.py`, `service.py` | FastAPI. Conversations and the daily question limit live in the database. |
-| Web app | `ui.py`, `client.py` | Streamlit. It only talks to the API. |
+| Collector | httpx, feedparser | Reads all feeds concurrently, on a schedule |
+| Analysis | Pydantic AI, Ollama | Returns a validated summary, sentiment and list of coins |
+| Storage | PostgreSQL, pgvector | Articles, embeddings, conversations and usage limits, with versioned migrations |
+| Search | Full-text and vector search | Combines both rankings in one query and favours recent news |
+| Assistant | Pydantic AI agent | Searches the news with tools and cites the articles it used |
+| API | FastAPI | Serves the news and the assistant |
+| Web app | Streamlit | Uses the API only |
 
-## Choosing the model
+## Quick start
 
-Models were scored on 12 labelled articles, some of them traps, such as good news full of negative words
-or an instruction hidden in the text. They ran on the machine that does the work: GitHub's free runner,
-with 4 CPUs, 16 GB of memory and no graphics card.
-
-| Model | Sentiment | Coins | Time per real article | Memory left |
-|---|---|---|---|---|
-| **Gemma 4 12B** | **11/12** | **12/12** | 96 s | 2.2 GB |
-| gpt-oss 20B | 11/12 | 12/12 | 84 s | 1.0 GB |
-| gpt-oss 20B, more thinking | 11/12 | 12/12 | 131 s | 1.1 GB |
-| Gemma 4 E4B, thinking | 10/12 | 11/12 | 144 s | 6.5 GB |
-| Gemma 4 E4B | 9/12 | 12/12 | 61 s | 7.6 GB |
-| Qwen 3.5 9B | 9/12 | 11/12 | 63 s | 6.3 GB |
-| Qwen 3.5 9B, thinking | 7/12 | 10/12 | 332 s | 5.5 GB |
-| Granite 4.1 8B | 7/12 | 10/12 | 116 s | 7.4 GB |
-| Qwen 3.5 9B, 8-bit | 6/12 | 11/12 | 174 s | 2.7 GB |
-| Qwen 3.5 4B | 5/12 | 11/12 | 30 s | 9.4 GB |
-
-Gemma and gpt-oss tie. Gemma is used because it leaves more memory free. Twelve articles are enough to
-rule models out, not to rank close ones.
-
-gpt-oss first scored 3/12, with its reply forced into a fixed format and a tight length limit. Returning the
-result through a tool call, with more room to think, raised it to 11/12.
-
-The *Analysis quality* workflow repeats the test when the prompt, the output format or a dependency
-changes, and fails below 10/12. *Compare models* tests any list of models.
-
-## Decisions
-
-- **RSS, not scraping.** The first version read a web page by its generated CSS class names, and broke
-  when the site was rebuilt.
-- **PostgreSQL for everything.** Text, vectors, chats and limits fit in one database. At about a
-  hundred articles a day, a separate vector database would only add work.
-- **No vector index.** Comparing a few thousand vectors exactly takes milliseconds, and an approximate
-  index can miss matches once filters apply.
-- **No publisher's full text is stored.** It is used in memory for the analysis. The database keeps a
-  short excerpt and our own summary.
-- **Article text is untrusted.** The agent can only read. Its links and images are removed, and sources
-  come from the database, not from the model.
-
-## Run it
-
-With Docker:
+You need [Docker](https://docs.docker.com/get-docker/) and about 16 GB of memory. A graphics card makes
+the AI much faster.
 
 ```bash
-cp example.env .env          # choose a model, or leave it empty to only collect news
-docker compose up --build    # http://localhost:8501, and the API at http://localhost:8000/docs
+git clone https://github.com/marsidmali/Crypto-News-Assistant.git
+cd Crypto-News-Assistant
+docker compose up --build
 ```
 
-Without Docker, install [uv](https://docs.astral.sh/uv/getting-started/installation/) and set
-`DATABASE_URL` in `.env` to a PostgreSQL with pgvector:
+The first start downloads the model, about 8 GB. Then open:
 
-```bash
-uv run crypto-news ingest                # collect the news once
-uv run uvicorn crypto_news.api:app       # the API
-uv run streamlit run streamlit_app.py    # the web app, in a second terminal
-uv run crypto-news check-feeds           # which news sites can be read from here?
-```
+- the web app at <http://localhost:8501>
+- the API documentation at <http://localhost:8000/docs>
 
-Company networks often block crypto sites. If installing fails with a certificate error, set
-`UV_SYSTEM_CERTS=1`.
+## Configuration
 
-## Put it online for free
+Settings are environment variables. Copy [`example.env`](example.env) to `.env` to change them.
 
-1. **Database.** Create a project at [Neon](https://neon.com) and copy its connection string.
-2. **Collection.** In the GitHub repository, under *Settings → Secrets and variables → Actions*, add it
-   as the secret `DATABASE_URL`. Then run *Actions → Update news*. It repeats every three hours.
-3. **API.** Create a key at [OpenRouter](https://openrouter.ai/keys). At [Render](https://render.com),
-   create a *Blueprint* from this repository, and enter the connection string and the key.
-4. **Web app.** At [Streamlit Community Cloud](https://share.streamlit.io), create an app from
-   `streamlit_app.py`, with these secrets. Render shows the values:
+| Variable | Default | Meaning |
+|---|---|---|
+| `LLM_MODEL` | `ollama:gemma4:12b` in Docker | The model, as `provider:model` |
+| `OLLAMA_BASE_URL` | local Ollama | Address of the Ollama server |
+| `DATABASE_URL` | local database | PostgreSQL connection string |
+| `API_URL` | `http://localhost:8000` | Where the web app finds the API |
+| `API_KEY` | none | If set, questions to the API require it |
+| `QUESTIONS_PER_DAY` | `200` | Limit for all users together |
+| `RETENTION_DAYS` | `14` | How long articles are kept |
 
-   ```toml
-   API_URL = "https://your-api.onrender.com"
-   API_KEY = "the API_KEY that Render generated"
-   ```
+`LLM_MODEL` also accepts hosted models from OpenRouter, OpenAI, Anthropic and Ollama's cloud, with the
+matching API key.
 
-The free API sleeps after 15 minutes without visitors and needs about a minute to wake up. GitHub turns
-off scheduled jobs after 60 days without activity in the repository.
+## Deployment
+
+The parts can run on separate services:
+
+| Part | Runs on | Setup |
+|---|---|---|
+| Database | Any PostgreSQL with pgvector, such as [Neon](https://neon.com) | Create a database and copy its connection string |
+| Collector | GitHub Actions, every three hours, with Gemma 4 on the same machine | Add the repository secret `DATABASE_URL` |
+| API | [Render](https://render.com), from `render.yaml` | Create a Blueprint and enter `DATABASE_URL` and `OPENROUTER_API_KEY` |
+| Web app | [Streamlit Community Cloud](https://share.streamlit.io) | Deploy `streamlit_app.py` with the secrets `API_URL` and `API_KEY` |
+
+The hosted API answers questions with Gemma 4 31B through [OpenRouter](https://openrouter.ai), because
+web hosts rarely have the memory for a local model.
+
+## Security and content
+
+- Article text is treated as untrusted. The agent has read-only tools, links written by the model are
+  removed, and sources come from the database.
+- Only short excerpts and generated summaries are stored, never a publisher's full article.
+- Daily and per-conversation limits cap the use of the model.
 
 ## Development
 
+Install [uv](https://docs.astral.sh/uv/getting-started/installation/), then:
+
 ```bash
-uv run pytest        # starts a real PostgreSQL by itself, and needs no key
+uv sync
+uv run pytest                                      # starts its own PostgreSQL
 uv run ruff check . && uv run ruff format --check .
 uv run mypy
 ```
 
-Settings are environment variables, listed in [`example.env`](example.env).
+To run the parts without Docker, set `DATABASE_URL` in `.env`:
+
+```bash
+uv run crypto-news ingest                 # collect once, or repeat with --every MINUTES
+uv run uvicorn crypto_news.api:app
+uv run streamlit run streamlit_app.py
+uv run crypto-news ask "Any ETF news?"
+```
+
+| Workflow | Checks |
+|---|---|
+| CI | Linting, types, tests, and that the containers start |
+| Integration | The whole pipeline with real feeds, the real model and a real database |
+| Analysis quality | The model must judge at least 10 of 12 labelled articles correctly |
 
 ## Disclaimer
 
-Summaries and answers are written by language models and can be wrong. This is a research tool, not
-financial advice.
+Summaries and answers are generated by AI and can be wrong. This is not financial advice.
 
 ## License
 

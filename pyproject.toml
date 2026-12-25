@@ -47,8 +47,7 @@ line-length = 100
 target-version = "py311"
 
 [tool.ruff.lint]
-# S608: queries are assembled from LiteralString only, which mypy verifies.
-ignore = ["S608"]
+ignore = ["S608"]  # Queries are built from LiteralString only, which mypy verifies.
 select = ["E", "F", "I", "B", "UP", "S", "SIM", "RUF"]
 
 [tool.ruff.lint.per-file-ignores]

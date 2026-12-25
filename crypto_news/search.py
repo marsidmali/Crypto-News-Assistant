@@ -16,7 +16,7 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-# Another model needs a migration: the column has a fixed size, and old vectors would not match.
+# Changing this needs a migration that recreates the embedding column.
 EMBEDDING_MODEL = "BAAI/bge-small-en-v1.5"
 
 
@@ -52,7 +52,6 @@ class SearchEngine:
         try:
             vector: NDArray[np.float32] = self._embedder.embed([query])[0]
         except Exception:
-            # The model is an optional download. Without it, keyword search still works.
             logger.exception("Embedding model unavailable, using keyword search only")
             self._embedder = None
             return None

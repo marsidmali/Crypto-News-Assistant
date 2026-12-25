@@ -1,12 +1,9 @@
-# Collects and analyses the news every three hours, and stores it in the PostgreSQL database at the
-# secret DATABASE_URL.
-#
-# A free model runs on GitHub's machine, unless the repository variable LLM_MODEL names another one.
+# Collects and analyses the news. Needs the secret DATABASE_URL.
+# The model runs on the CI machine, unless the variable LLM_MODEL names a hosted one.
 name: Update news
 
 on:
   schedule:
-    # Not on the hour, when GitHub's scheduler is busiest and delays or drops runs.
     - cron: "17 */3 * * *"
   workflow_dispatch:
 
@@ -22,7 +19,6 @@ jobs:
     timeout-minutes: 60
     env:
       LLM_MODEL: ${{ vars.LLM_MODEL || 'ollama:gemma4:12b' }}
-      # The free model needs about two minutes per article.
       MAX_ANALYSIS_MINUTES: 28
       FASTEMBED_CACHE_PATH: .cache/fastembed
     steps:
@@ -33,14 +29,12 @@ jobs:
           path: .cache/fastembed
           key: fastembed-${{ hashFiles('crypto_news/search.py') }}
 
-      - name: Start the free model
+      - name: Start the model
         if: vars.LLM_MODEL == ''
         run: bash scripts/start_ollama.sh "$LLM_MODEL"
 
       - name: Collect and analyse
-        run: |
-          [[ -n "$DATABASE_URL" ]] || { echo "::error::Add the secret DATABASE_URL first."; exit 1; }
-          uv run --locked --no-dev crypto-news ingest
+        run: uv run --locked --no-dev crypto-news ingest
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}

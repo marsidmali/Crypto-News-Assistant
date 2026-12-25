@@ -19,7 +19,6 @@ from crypto_news.store import Filters
 logger = logging.getLogger(__name__)
 
 MAX_QUESTION_LENGTH = 500
-# Bounds the cost of one question, however the model behaves.
 USAGE_LIMITS = UsageLimits(request_limit=6, tool_calls_limit=10)
 
 _LINK = re.compile(r"!*\[([^\]]*)\]\([^)]*\)")
@@ -52,7 +51,7 @@ class Conversation:
     _lock: Lock = field(default_factory=Lock, repr=False)
 
     def number(self, article: Article) -> int:
-        # The model can call several tools at once, and they run in different threads.
+        # Tools can run in parallel threads.
         with self._lock:
             for number, known in enumerate(self.articles, start=1):
                 if known.id == article.id:

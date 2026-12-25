@@ -14,7 +14,6 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class Settings(BaseSettings):
     """Read from environment variables. `example.env` documents each one."""
 
-    # GitHub Actions passes unset variables as "", which must mean "use the default".
     model_config = SettingsConfigDict(env_ignore_empty=True, extra="ignore")
 
     database_url: str = "postgresql://postgres:postgres@localhost:5432/postgres"
@@ -24,7 +23,6 @@ class Settings(BaseSettings):
     llm_model: str | None = None
     max_analyses_per_run: int = Field(default=40, ge=0)
     max_analysis_minutes: float = Field(default=15, gt=0)
-    max_analyses_per_minute: float | None = Field(default=None, gt=0)
     questions_per_conversation: int = Field(default=10, ge=1)
     questions_per_day: int = Field(default=200, ge=1)
 
@@ -47,15 +45,14 @@ def _default_ollama_address() -> str:
 
 def bootstrap() -> Settings:
     """Prepare the process: load .env, trust the OS certificate store, set up logging."""
-    # Exported to the environment because the LLM SDKs read their API keys from there.
+    # The LLM SDKs read their API keys from the environment.
     load_dotenv(Path(".env"))
     if not os.environ.get("OLLAMA_BASE_URL"):
         os.environ["OLLAMA_BASE_URL"] = _default_ollama_address()
-    # Networks that inspect HTTPS re-sign it with a CA only the operating system knows.
+    # Use the operating system's certificates, which include those of corporate proxies.
     truststore.inject_into_ssl()
-    # Hugging Face's faster downloader ignores that store and hangs on such networks.
+    # Hugging Face's Xet downloader ignores them.
     os.environ.setdefault("HF_HUB_DISABLE_XET", "1")
-    # Pydantic AI would print a banner and look for updates online, also in scheduled runs.
     os.environ.setdefault("PYDANTIC_AI_NO_BANNER", "1")
     os.environ.setdefault("PYDANTIC_AI_NO_VERSION_CHECK", "1")
     settings = get_settings()
@@ -63,6 +60,6 @@ def bootstrap() -> Settings:
         level=settings.log_level.upper(),
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
-    for noisy in ("httpx", "httpx2"):  # They log the address of every request.
+    for noisy in ("httpx", "httpx2"):
         logging.getLogger(noisy).setLevel(logging.WARNING)
     return settings

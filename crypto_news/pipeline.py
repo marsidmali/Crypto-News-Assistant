@@ -15,7 +15,6 @@ from crypto_news.store import Store
 
 logger = logging.getLogger(__name__)
 
-# Ollama's cloud accepts three requests at a time.
 PARALLEL_ANALYSES = 3
 
 Fetch = Callable[[], Awaitable[tuple[list[FeedStatus], list[FetchedArticle]]]]
@@ -34,12 +33,8 @@ async def _analyse_new(
     Returns how many succeeded, and what went wrong if it had to give up.
     """
     done = 0
-    started = time.monotonic()
-    deadline = started + settings.max_analysis_minutes * 60
+    deadline = time.monotonic() + settings.max_analysis_minutes * 60
     for start in range(0, len(articles), PARALLEL_ANALYSES):
-        if settings.max_analyses_per_minute:
-            due = started + start * 60 / settings.max_analyses_per_minute
-            await asyncio.sleep(max(0, due - time.monotonic()))
         if time.monotonic() >= deadline:
             logger.info("Out of time with %d articles left to analyse", len(articles) - start)
             break
@@ -58,7 +53,7 @@ async def _analyse_new(
             else:
                 raise result
         if len(errors) == len(batch):
-            # A wrong key or an exhausted budget fails every call, so more calls are pointless.
+            # The model itself is unavailable, so the rest would fail too.
             return done, f"{type(errors[0]).__name__}: {errors[0]}"[:300]
     return done, None
 
@@ -70,7 +65,6 @@ def _embed_new(store: Store, embedder: Embedder) -> None:
     try:
         vectors = embedder.embed([embedding_text(article) for article in articles])
     except Exception:
-        # The next run picks these articles up again. Until then, keyword search finds them.
         logger.exception("Could not embed %d articles", len(articles))
         return
     store.save_embeddings([article.id for article in articles], vectors)
@@ -88,8 +82,7 @@ async def ingest(
     if all(status.error for status in statuses):
         raise NoNewsSourceError("No feed could be read. Is the network blocking news sites?")
 
-    # Feeds can list articles older than we keep. Storing those would analyse, and pay for, them
-    # again after each clean-up.
+    # Expired articles that a feed still lists would be analysed again after every clean-up.
     oldest = datetime.now(UTC) - timedelta(days=settings.retention_days)
     articles = {a.id: a for a in fetched if a.published_at > oldest}
     new_articles = store.add(articles.values())

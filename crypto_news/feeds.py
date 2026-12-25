@@ -1,8 +1,4 @@
-"""Collects articles from the publishers' RSS feeds.
-
-RSS is a published, stable format. The first version of this project scraped a web page by its
-generated CSS class names and broke as soon as the site was rebuilt.
-"""
+"""Collects articles from the publishers' RSS feeds."""
 
 import asyncio
 import calendar

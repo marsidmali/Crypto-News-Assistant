@@ -84,7 +84,7 @@ def main() -> None:
         parser.error("--every must be at least 1")
 
     if isinstance(sys.stdout, io.TextIOWrapper):
-        # Windows cannot print every character that news and models use when output is redirected.
+        # Redirected output on Windows does not support every character.
         sys.stdout.reconfigure(errors="replace")
     settings = bootstrap()
     if arguments.command == "check-feeds":

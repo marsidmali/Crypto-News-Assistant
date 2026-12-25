@@ -23,7 +23,6 @@ class ApiClient:
 
     @classmethod
     def connect(cls, url: str, key: str | None) -> "ApiClient":
-        # Free hosting needs about a minute to wake up, and an answer can take as long.
         headers = {"X-API-Key": key} if key else {}
         return cls(httpx.Client(base_url=url, headers=headers, timeout=120))
 
@@ -36,7 +35,7 @@ class ApiClient:
             try:
                 raise ApiError(str(response.json()["detail"]))
             except (ValueError, KeyError, TypeError):
-                pass  # Not from our API but from the host in front of it.
+                pass  # The response came from a proxy, not from the API.
         if response.is_error:
             raise ApiError(f"The news service answered with an error ({response.status_code}).")
         return response.content

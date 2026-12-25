@@ -131,8 +131,8 @@ def test_an_ollama_key_selects_the_cloud(
     monkeypatch.setenv("OLLAMA_API_KEY", key)
     monkeypatch.setenv("OLLAMA_BASE_URL", address)
     bootstrap()
-    provider = infer_model("ollama:gpt-oss:120b")
-    assert provider.model_name == "gpt-oss:120b"
+    provider = infer_model("ollama:gemma4:31b")
+    assert provider.model_name == "gemma4:31b"
     assert str(provider.base_url).rstrip("/") == expected
 
 

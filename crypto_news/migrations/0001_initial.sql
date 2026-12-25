@@ -1,6 +1,6 @@
 CREATE EXTENSION IF NOT EXISTS vector;
 
--- Generated columns need an immutable function, which array_to_string is not declared to be.
+-- A generated column needs an immutable function, and array_to_string is not declared as one.
 CREATE FUNCTION article_search_text(title text, excerpt text, summary text, coins text[])
 RETURNS tsvector LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
     SELECT setweight(to_tsvector('pg_catalog.english', title), 'A')
@@ -25,8 +25,7 @@ CREATE TABLE articles (
 CREATE INDEX articles_published_at ON articles (published_at DESC);
 CREATE INDEX articles_search ON articles USING gin (search);
 CREATE INDEX articles_coins ON articles USING gin (coins);
--- There is no index on the embeddings: a few thousand vectors are compared in milliseconds, and an
--- approximate index would miss matches once other filters apply.
+-- No vector index: exact search is fast at this size and stays accurate with filters.
 
 CREATE TABLE runs (
     id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,

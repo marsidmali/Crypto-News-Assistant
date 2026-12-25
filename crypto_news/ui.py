@@ -19,7 +19,7 @@ SENTIMENTS: dict[Sentiment, str] = {
     "neutral": ":gray-badge[● Neutral]",
     "bearish": ":red-badge[▼ Bearish]",
 }
-# (bullish, bearish) for each theme: opposite hues that colour-blind readers can tell apart.
+# Bullish and bearish, distinguishable with colour blindness.
 CHART_COLORS = {"light": ("#257de0", "#ec4647"), "dark": ("#338ced", "#eb6263")}
 CHART_COINS = 8
 PAGE_SIZE = 25
@@ -167,7 +167,7 @@ def _news(client: ApiClient) -> None:
 
 
 def show_answer(answer: Answer) -> None:
-    text = answer.text.replace("$", r"\$")  # Two prices in one line would become a formula.
+    text = answer.text.replace("$", r"\$")  # "$" starts a formula in Streamlit.
     for source in answer.sources:
         text = text.replace(f"[{source.number}]", rf"[\[{source.number}\]](<{source.url}>)")
     st.markdown(text)

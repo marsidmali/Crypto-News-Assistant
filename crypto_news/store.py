@@ -17,15 +17,14 @@ from pydantic import BaseModel
 from crypto_news.models import Article, ArticleAnalysis, RunReport, Sentiment
 
 _COLUMNS: LiteralString = "id, url, title, source, published_at, excerpt, summary, sentiment, coins"
-# Any fixed number works. It makes processes that start together migrate one after the other.
+# An arbitrary constant that serialises concurrent migrations.
 _MIGRATION_LOCK = 7_203_115
 CONVERSATION_LIFETIME = timedelta(days=1)
 
-# How many matches of each kind take part in the ranking.
 _CANDIDATES = 50
-# The usual constant for reciprocal rank fusion; it stops the first ranks from dominating.
+# Reciprocal rank fusion.
 _RRF_K = 60
-# News loses half its weight every week, so a fresh story beats an equally relevant old one.
+# An article's score halves every week.
 _HALF_LIFE_DAYS = 7
 
 _SEARCH: LiteralString = """
@@ -111,8 +110,7 @@ def _vector(values: NDArray[np.float32]) -> str:
 class Store:
     def __init__(self, url: str) -> None:
         self._url = url
-        # No connection is kept when idle, so that a serverless database can go to sleep. Each one
-        # is checked before use, since such a database also closes connections by itself.
+        # Suits serverless databases, which suspend when idle and drop open connections.
         self._pool = ConnectionPool(
             url,
             min_size=0,
