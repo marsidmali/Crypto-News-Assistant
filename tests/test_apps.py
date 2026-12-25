@@ -1,5 +1,6 @@
 """The API and the web app, running on a real database and Pydantic AI's offline test model."""
 
+import runpy
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
@@ -27,7 +28,12 @@ from crypto_news.models import (
 from crypto_news.store import Store
 
 PRICES = {"BTC": (48, 50), "ETH": (10, 9), "PEPE": (4e-6, 3.9431e-6)}
-APP = str(Path(__file__).parent.parent / "streamlit_app.py")
+APP = Path(__file__).parent.parent / "streamlit_app.py"
+
+
+def open_page() -> AppTest:
+    script = "from crypto_news.ui import page\n\npage()"
+    return AppTest.from_string(script, default_timeout=30).run()
 
 
 @pytest.fixture(autouse=True)
@@ -166,7 +172,7 @@ def web(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
 
 
 def test_news_page_shows_articles_and_neutralises_their_markup(web: None) -> None:
-    page = AppTest.from_file(APP, default_timeout=30).run()
+    page = open_page()
     assert not page.exception
     text = " ".join(m.value for m in page.markdown)
     assert "BTC rose" in text
@@ -180,7 +186,7 @@ def test_news_page_shows_articles_and_neutralises_their_markup(web: None) -> Non
 
 
 def test_news_page_filters(web: None) -> None:
-    page = AppTest.from_file(APP, default_timeout=30).run()
+    page = open_page()
     next(box for box in page.selectbox if box.label == "Source").select("Decrypt").run()
     assert "##### 1 story" in [m.value for m in page.markdown]
     page.text_input[0].input("nothing like this").run()
@@ -200,7 +206,7 @@ def test_news_page_shows_the_briefing_and_every_source(
     )
     store.add([make_article("c", source="The Block")])
     store._rows("UPDATE articles SET story_id = 'a' WHERE id IN ('a', 'c')")
-    page = AppTest.from_file(APP, default_timeout=30).run()
+    page = open_page()
     assert not page.exception
     text = " ".join(m.value for m in page.markdown)
     assert r"A calm day\." in text and "[Decrypt](<https://news.test/x>)" in text
@@ -209,11 +215,12 @@ def test_news_page_shows_the_briefing_and_every_source(
 
 
 def test_page_shows_prices_and_logos_and_looks_up_a_coin(web: None) -> None:
-    page = AppTest.from_file(APP, default_timeout=30).run()
+    page = open_page()
     assert not page.exception
     [strip] = page.get("bidi_component")
     assert all(text in str(strip.proto) for text in ("$50.00", "4.17%", "$0.000003943"))
-    assert "logos/BTC.png" in " ".join(element.proto.body for element in page.get("html"))
+    assert 'src="logos/BTC"' in str(strip.proto).replace("\\", "")
+    assert 'src="logos/BTC"' in " ".join(element.proto.body for element in page.get("html"))
 
     lookup = next(box for box in page.selectbox if box.label == "Look up a coin")
     assert lookup.options == [*PRICES]
@@ -229,8 +236,17 @@ def test_page_shows_prices_and_logos_and_looks_up_a_coin(web: None) -> None:
     assert len(page.get("vega_lite_chart")) == charts
 
 
+def test_browsers_get_the_logos_from_the_web_app(web: None) -> None:
+    client = TestClient(runpy.run_path(str(APP))["app"])
+    logo = client.get("/logos/BTC")
+    assert (logo.content, logo.headers["content-type"]) == (b"a logo", "image/png")
+    assert logo.headers["cache-control"] == "public, max-age=86400"
+    assert client.get("/logos/ETH").status_code == 404
+    assert client.get("/logos/NOPE").status_code == 404
+
+
 def test_a_click_on_a_card_opens_its_coin(web: None, monkeypatch: pytest.MonkeyPatch) -> None:
-    page = AppTest.from_file(APP, default_timeout=30).run()
+    page = open_page()
     charts = len(page.get("vega_lite_chart"))
     page.session_state["coin"] = "PEPE"  # What the strip does with a click.
     page.run()
@@ -251,14 +267,14 @@ def test_a_click_on_a_card_opens_its_coin(web: None, monkeypatch: pytest.MonkeyP
 def test_page_works_without_prices(web: None, monkeypatch: pytest.MonkeyPatch) -> None:
     offline = httpx.MockTransport(lambda _: httpx.Response(503))
     monkeypatch.setattr(app.state.service, "market", Market(offline))
-    page = AppTest.from_file(APP, default_timeout=30).run()
+    page = open_page()
     assert not page.exception
     assert "##### 2 stories" in [m.value for m in page.markdown]
     assert not page.get("bidi_component")
 
 
 def test_the_assistant_answers_on_the_page_and_keeps_the_conversation(web: None) -> None:
-    page = AppTest.from_file(APP, default_timeout=30).run()
+    page = open_page()
     page.chat_input[0].set_value("What happened?").run()
     assert not page.exception
     assert [m.name for m in page.chat_message] == ["user", "assistant"]
@@ -272,7 +288,7 @@ def test_the_assistant_is_disabled_without_a_model(
     web: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(app.state.service.settings, "llm_model", None)
-    page = AppTest.from_file(APP, default_timeout=30).run()
+    page = open_page()
     assert not page.exception
     assert page.chat_input[0].disabled
 
@@ -287,7 +303,7 @@ def test_pages_explain_an_unreachable_api(monkeypatch: pytest.MonkeyPatch) -> No
         raise httpx.ConnectError("refused")
 
     monkeypatch.setattr("crypto_news.ui.get_client", lambda: api_client(refuse, retries=1))
-    page = AppTest.from_file(APP, default_timeout=30).run()
+    page = open_page()
     assert not page.exception
     assert page.error[0].value.startswith("The news service cannot be reached")
 

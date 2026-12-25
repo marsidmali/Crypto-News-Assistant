@@ -20,7 +20,6 @@ def test_only_coins_are_listed_by_trading_volume() -> None:
     coins = Market(binance(prices)).coins()
     assert [coin.symbol for coin in coins] == ["BTC", "SHIB", "ONE"]
     assert [round(coin.change_percent, 1) for coin in coins] == [4.2, -10.0, 1.0]
-    assert coins[0].logo.endswith("/BTC.png")
 
 
 def test_the_top_coins_have_a_small_chart(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -40,6 +39,26 @@ def test_any_coin_has_a_history_with_times() -> None:
     day = live.history("ETH", "day")
     assert day and (day.low, day.high) == (9, 10)  # As Binance reports them for 24 hours.
     assert live.history("NOPE", "day") is None
+
+
+def test_logos_are_kept_and_only_served_for_coins(monkeypatch: pytest.MonkeyPatch) -> None:
+    now, requested = 0.0, []
+    answers = binance({"BTC": (48.0, 50.0), "ETH": (10.0, 9.0)})
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        requested.append(request.url.path.rsplit("/", 1)[-1])
+        return answers.handle_request(request)
+
+    monkeypatch.setattr(market.time, "monotonic", lambda: now)
+    live = Market(httpx.MockTransport(respond))
+    for _ in range(2):
+        assert live.logo("BTC") == (b"a logo", "image/png")
+        assert live.logo("ETH") is None  # A web page came back instead of an image.
+        assert live.logo("../../secret") is None
+    assert requested == ["24hr", "BTC.png", "ETH.png"]
+    now = market.LOGO_SECONDS + 1
+    live.logo("BTC")
+    assert requested[-1] == "BTC.png"
 
 
 def test_visitors_share_the_prices_and_old_ones_disappear(monkeypatch: pytest.MonkeyPatch) -> None:

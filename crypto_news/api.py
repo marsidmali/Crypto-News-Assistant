@@ -8,13 +8,13 @@ from datetime import UTC, datetime, timedelta
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 
 from crypto_news.assistant import MAX_QUESTION_LENGTH, Answer, AssistantError
 from crypto_news.config import bootstrap
 from crypto_news.edition import BRIEFING_LIFETIME
-from crypto_news.market import History, Period, Quote
+from crypto_news.market import LOGO_SECONDS, History, Period, Quote
 from crypto_news.models import (
     Article,
     Briefing,
@@ -153,6 +153,16 @@ def market_history(service: Service, symbol: str, period: Period = "day") -> His
     if not history:
         raise HTTPException(404, "There is no chart of this coin right now.")
     return history
+
+
+@app.get("/market/logos/{symbol}", response_class=Response)
+def market_logo(service: Service, symbol: str) -> Response:
+    """A coin's logo, so that browsers do not have to load it from Binance."""
+    logo = service.market.logo(symbol)
+    if not logo:
+        raise HTTPException(404, "There is no logo of this coin.")
+    headers = {"Cache-Control": f"public, max-age={LOGO_SECONDS}"}
+    return Response(logo.content, media_type=logo.media_type, headers=headers)
 
 
 @app.get("/trend")

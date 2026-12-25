@@ -20,6 +20,8 @@ LOGO_URL = "https://bin.bnbstatic.com/static/assets/logos/{}.png"
 TOP_COINS = 40
 PRICE_SECONDS = 50  # Less than the minute after which the page asks again.
 CHART_SECONDS = 300
+LOGO_SECONDS = 24 * 3600
+LOGO_TYPES = {"image/png", "image/jpeg", "image/webp"}
 MAX_AGE_SECONDS = 3600
 
 # Binance also trades stocks as tokens. Their symbols end in B, like those of these coins.
@@ -51,7 +53,6 @@ _TICKERS = TypeAdapter(list[_Ticker])
 
 class Quote(BaseModel):
     symbol: str
-    logo: str
     price: float
     change_percent: float
     low: float
@@ -75,6 +76,11 @@ class History(BaseModel):
     points: list[Point]
 
 
+class Logo(NamedTuple):
+    content: bytes
+    media_type: str
+
+
 class _Candle(NamedTuple):
     time: datetime
     open: float
@@ -93,7 +99,6 @@ def _to_quote(ticker: _Ticker) -> Quote | None:
         return None
     return Quote(
         symbol=symbol,
-        logo=LOGO_URL.format(symbol),
         price=ticker.lastPrice,
         change_percent=100 * (ticker.lastPrice / ticker.openPrice - 1),
         low=ticker.lowPrice,
@@ -111,6 +116,7 @@ class Market:
         self._quotes: dict[str, Quote] = {}
         self._tried_at = self._updated_at = float("-inf")
         self._charts: dict[tuple[str, str], tuple[float, list[_Candle]]] = {}
+        self._logos: dict[str, tuple[float, Logo | None]] = {}
 
     def coins(self) -> list[Quote]:
         """All coins, by trading volume over 24 hours. Empty if there are no current prices."""
@@ -156,6 +162,26 @@ class Market:
             history.change_percent = quote.change_percent
             history.low, history.high = quote.low, quote.high
         return history
+
+    def logo(self, symbol: str) -> Logo | None:
+        """None if this is not one of the coins, or if it has no logo."""
+        if symbol not in {coin.symbol for coin in self.coins()}:
+            return None
+        expires_at, logo = self._logos.get(symbol, (float("-inf"), None))
+        if time.monotonic() < expires_at:
+            return logo
+        try:
+            response = self._client.get(LOGO_URL.format(symbol))
+            response.raise_for_status()
+            media_type = response.headers.get("content-type", "")
+            if media_type not in LOGO_TYPES:
+                raise ValueError(f"unexpected type {media_type!r}")
+            logo, lifetime = Logo(response.content, media_type), LOGO_SECONDS
+        except (httpx.HTTPError, ValueError) as error:
+            logger.warning("No logo for %s: %s", symbol, error)
+            lifetime = CHART_SECONDS  # Keep an older logo, and try again soon.
+        self._logos[symbol] = (time.monotonic() + lifetime, logo)
+        return logo
 
     def _fetch_quotes(self) -> dict[str, Quote]:
         parameters = {"type": "MINI", "symbolStatus": "TRADING"}

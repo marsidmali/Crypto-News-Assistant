@@ -55,4 +55,7 @@ jobs:
               history = market.history('BTC', period)
               print(period, len(history.points), 'prices from', history.points[0].time)
               assert len(history.points) > count
+          logos = sum(market.logo(q.symbol) is not None for q in top)
+          print(logos, 'of', len(top), 'have a logo')
+          assert logos > 30
           assert len(market.coins()) > 200 and len(top) == TOP_COINS and all(len(q.day) > 40 for q in top)"

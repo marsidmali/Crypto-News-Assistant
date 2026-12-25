@@ -23,6 +23,10 @@ def binance(prices: Mapping[str, tuple[float, float]]) -> httpx.MockTransport:
     """Answers like Binance: (price 24 hours ago, price now) by symbol, the most traded first."""
 
     def respond(request: httpx.Request) -> httpx.Response:
+        if "/logos/" in request.url.path:
+            known = request.url.path.endswith("/BTC.png")
+            headers = {"content-type": "image/png" if known else "text/html"}
+            return httpx.Response(200, content=b"a logo", headers=headers)
         if request.url.path.endswith("/klines"):
             before, now = prices[request.url.params["symbol"].removesuffix("USDT")]
             candles = [[0, before, before + 1, before - 1, now], [1_800_000, now, now, now, now]]

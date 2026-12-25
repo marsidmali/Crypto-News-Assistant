@@ -3,6 +3,7 @@
 import time
 from collections.abc import Sequence
 from typing import Any
+from urllib.parse import quote as percent_encode
 from uuid import UUID
 
 import httpx
@@ -43,12 +44,12 @@ class ApiClient:
         params = {name: value for name, value in filters.items() if value is not None}
         for delay in self._retry_delays:
             try:
-                return self._request("GET", path, params=params)
+                return self._request("GET", path, params=params).content
             except ApiUnavailableError:
                 time.sleep(delay)
-        return self._request("GET", path, params=params)
+        return self._request("GET", path, params=params).content
 
-    def _request(self, method: str, path: str, **options: Any) -> bytes:
+    def _request(self, method: str, path: str, **options: Any) -> httpx.Response:
         try:
             response = self._http.request(method, path, **options)
         except httpx.HTTPError as error:
@@ -62,7 +63,7 @@ class ApiClient:
             raise ApiUnavailableError(UNAVAILABLE)
         if response.is_error:
             raise ApiError(f"The news service answered with an error ({response.status_code}).")
-        return response.content
+        return response
 
     def health(self) -> Health:
         return Health.model_validate_json(self._get("/health"))
@@ -82,6 +83,9 @@ class ApiClient:
     def market_history(self, symbol: str, period: Period) -> History:
         return History.model_validate_json(self._get(f"/market/coins/{symbol}", period=period))
 
+    def market_logo(self, symbol: str) -> httpx.Response:
+        return self._request("GET", f"/market/logos/{percent_encode(symbol, safe='')}")
+
     def briefing(self) -> Briefing | None:
         return _BRIEFING.validate_json(self._get("/briefing"))
 
@@ -93,4 +97,4 @@ class ApiClient:
 
     def ask(self, question: str, conversation_id: UUID | None) -> ChatAnswer:
         body = {"question": question, "conversation_id": conversation_id and str(conversation_id)}
-        return ChatAnswer.model_validate_json(self._request("POST", "/ask", json=body))
+        return ChatAnswer.model_validate_json(self._request("POST", "/ask", json=body).content)

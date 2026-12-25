@@ -1,11 +1,11 @@
 """The web app's page: prices, the briefing, the assistant and the news."""
 
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Sequence
 from datetime import UTC, datetime
 from decimal import Decimal
 from html import escape
-from importlib.resources import files
+from importlib.resources import as_file, files
 from urllib.parse import quote as percent_encode
 
 import altair as alt
@@ -13,6 +13,9 @@ import altair as alt
 # Altair fails if another visitor's thread is still importing pandas, so import it up front.
 import pandas as pd
 import streamlit as st
+from starlette.requests import Request
+from starlette.responses import Response
+from streamlit.components.v2.types import ComponentRenderer
 
 from crypto_news.api import ChatAnswer
 from crypto_news.assistant import MAX_QUESTION_LENGTH, Answer
@@ -49,12 +52,15 @@ EXAMPLES = (
 )
 
 
-_market_strip = st.components.v2.component(
-    "market_strip",
-    html='<div class="market"><div class="track"></div></div>',
-    js=(files("crypto_news") / "market.js").read_text(encoding="utf-8"),
-    isolate_styles=False,
-)
+@st.cache_resource
+def get_market_strip() -> ComponentRenderer:
+    """Registered on first use, because Streamlit has to be running."""
+    return st.components.v2.component(
+        "market_strip",
+        html='<div class="market"><div class="track"></div></div>',
+        js=(files("crypto_news") / "market.js").read_text(encoding="utf-8"),
+        isolate_styles=False,
+    )
 
 
 @st.cache_resource
@@ -81,8 +87,18 @@ def link(text: str, url: str) -> str:
     return f"[{plain(text)}](<{url}>)"
 
 
-def icon(url: str | None) -> str:
-    return f'<img src="{escape(url)}" alt="" loading="lazy">' if url else ""
+def icon(symbol: str) -> str:
+    return f'<img src="logos/{percent_encode(symbol)}" alt="" loading="lazy">'
+
+
+def logo(request: Request) -> Response:
+    """Answers the browser's requests for the images above."""
+    try:
+        found = get_client().market_logo(request.path_params["symbol"])
+    except ApiError:
+        return Response(status_code=404)
+    headers = {name: found.headers[name] for name in ("content-type", "cache-control")}
+    return Response(found.content, headers=headers)
 
 
 def format_price(price: float) -> str:
@@ -110,7 +126,7 @@ def sparkline(values: Sequence[float], color: str) -> str:
 def price_heading(quote: Quote, change_percent: float) -> str:
     arrow, direction = ("▲", "up") if change_percent >= 0 else ("▼", "down")
     return (
-        f'<div class="name {direction}">{icon(quote.logo)}<b>{escape(quote.symbol)}</b>'
+        f'<div class="name {direction}">{icon(quote.symbol)}<b>{escape(quote.symbol)}</b>'
         f'<span class="change">{arrow} {abs(change_percent):.2f}%</span></div>'
         f'<div class="price">{format_price(quote.price)}</div>'
     )
@@ -143,7 +159,7 @@ def show_market(client: ApiClient) -> None:
         st.session_state["coin"] = None
     chosen = st.session_state["coin"]
     cards = "".join(quote_card(quote, quote.symbol == chosen) for quote in quotes)
-    _market_strip(data={"cards": cards}, key="market", on_picked_change=_choose_picked_coin)
+    get_market_strip()(data={"cards": cards}, key="market", on_picked_change=_choose_picked_coin)
     note, lookup = st.columns([3, 1], vertical_alignment="center")
     note.caption(
         f"The {len(quotes)} most traded coins, with their change and chart over 24 hours. "
@@ -237,7 +253,7 @@ def price_chart(
     return alt.layer(area, line, dot, pointer).properties(height=260)
 
 
-def show_story(story: Story, icons: Mapping[str, str]) -> None:
+def show_story(story: Story, traded: Collection[str]) -> None:
     article = story.article
     with st.container(border=True, key=f"story-{article.sentiment}-{article.id}"):
         details = [f"<span>{escape(article.source)} · {age(article.published_at)}</span>"]
@@ -245,7 +261,7 @@ def show_story(story: Story, icons: Mapping[str, str]) -> None:
             label = SENTIMENTS[article.sentiment]
             details.append(f'<span class="tag {article.sentiment}">{label}</span>')
         details += [
-            f'<span class="tag">{icon(icons.get(coin))}{escape(coin)}</span>'
+            f'<span class="tag">{icon(coin) if coin in traded else ""}{escape(coin)}</span>'
             for coin in article.coins[:4]
         ]
         st.html(f'<div class="details">{"".join(details)}</div>')
@@ -348,6 +364,9 @@ def show_problems(report: RunReport) -> None:
 
 
 def page() -> None:
+    st.set_page_config(page_title="Crypto News Assistant", page_icon="📈", layout="wide")
+    with as_file(files("crypto_news") / "style.css") as style:
+        st.html(style)
     st.title("Crypto News Assistant")
     try:
         with st.spinner("Loading the news…"):
@@ -400,9 +419,9 @@ def _page(client: ApiClient) -> None:
             st.info("Nothing found. Try other words, a longer period or fewer filters.")
             return
         st.markdown("##### 1 story" if found.total == 1 else f"##### {found.total} stories")
-        icons = {coin.symbol: coin.logo for coin in client.market_coins()}
+        traded = {coin.symbol for coin in client.market_coins()}
         for story in found.stories:
-            show_story(story, icons)
+            show_story(story, traded)
         if shown < min(found.total, MAX_LISTED) and st.button("Show more"):
             st.session_state.shown += PAGE_SIZE
             st.rerun()

@@ -44,7 +44,7 @@ of the app reads that file by itself, so none of them needs a model or a key to 
 | Storage | PostgreSQL, pgvector | Articles, embeddings, conversations and usage limits, with versioned migrations |
 | Search | Full-text and vector search | Fuses both rankings in one query, favours recent news, and drops weak matches |
 | Stories | Embeddings | Groups articles about the same event |
-| Market | Binance public market data | Live prices, charts and logos. No key needed |
+| Market | Binance public market data | Live prices, charts and logos. No key needed, and visitors' browsers never contact it |
 | Assistant | Pydantic AI agent | Searches the news with tools and cites the articles it used |
 | API | FastAPI | Serves the news and the assistant |
 | Web app | Streamlit | Uses the API only |
