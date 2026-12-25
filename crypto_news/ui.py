@@ -18,11 +18,18 @@ from crypto_news.api import ChatAnswer
 from crypto_news.assistant import MAX_QUESTION_LENGTH, Answer
 from crypto_news.client import ApiClient, ApiError
 from crypto_news.config import bootstrap
-from crypto_news.market import Quote
+from crypto_news.market import History, Period, Quote
 from crypto_news.models import Briefing, RunReport, Sentiment, Story
 from crypto_news.store import DaySentiment, Overview
 
 PERIODS = {"24 hours": 1, "3 days": 3, "7 days": 7, "14 days": 14}
+# The period, and how to write its times below the chart and next to a price.
+CHART_PERIODS: dict[str, tuple[Period, str, str]] = {
+    "24 hours": ("day", "%H:%M", "%d %b, %H:%M"),
+    "7 days": ("week", "%a %d %b", "%a %d %b, %H:%M"),
+    "30 days": ("month", "%d %b", "%d %b, %H:%M"),
+    "1 year": ("year", "%b %Y", "%d %b %Y"),
+}
 SENTIMENTS: dict[Sentiment, str] = {
     "bullish": "▲ Bullish",
     "neutral": "● Neutral",
@@ -100,17 +107,27 @@ def sparkline(values: Sequence[float], color: str) -> str:
     return f"data:image/svg+xml,{percent_encode(svg)}"
 
 
-def quote_card(quote: Quote) -> str:
-    rising = quote.change_percent >= 0
-    change = f"{'▲' if rising else '▼'} {abs(quote.change_percent):.2f}%"
-    chart = sparkline(quote.day, BULLISH_COLOR if rising else BEARISH_COLOR)
+def price_heading(quote: Quote, change_percent: float) -> str:
+    arrow, direction = ("▲", "up") if change_percent >= 0 else ("▼", "down")
     return (
-        f'<div class="quote {"up" if rising else "down"}">'
-        f'<div>{icon(quote.logo)}<b>{escape(quote.symbol)}</b><span class="change">{change}</span>'
-        f'</div><div class="price">{format_price(quote.price)}</div>'
+        f'<div class="name {direction}">{icon(quote.logo)}<b>{escape(quote.symbol)}</b>'
+        f'<span class="change">{arrow} {abs(change_percent):.2f}%</span></div>'
+        f'<div class="price">{format_price(quote.price)}</div>'
+    )
+
+
+def quote_card(quote: Quote, chosen: bool) -> str:
+    chart = sparkline(quote.day, BULLISH_COLOR if quote.change_percent >= 0 else BEARISH_COLOR)
+    return (
+        f'<div class="quote{" chosen" if chosen else ""}" data-symbol="{escape(quote.symbol)}">'
+        f"{price_heading(quote, quote.change_percent)}"
         f'<img class="day" src="{chart}" alt="{escape(quote.symbol)}, last 24 hours" '
         'draggable="false"></div>'
     )
+
+
+def _choose_picked_coin() -> None:
+    st.session_state["coin"] = st.session_state["market"]["picked"]
 
 
 @st.fragment(run_every=60)
@@ -121,34 +138,103 @@ def show_market(client: ApiClient) -> None:
         return
     if not quotes:
         return
-    _market_strip(data={"cards": "".join(quote_card(q) for q in quotes)}, key="market")
+    symbols = sorted(coin.symbol for coin in coins)
+    if st.session_state.get("coin") not in symbols:
+        st.session_state["coin"] = None
+    chosen = st.session_state["coin"]
+    cards = "".join(quote_card(quote, quote.symbol == chosen) for quote in quotes)
+    _market_strip(data={"cards": cards}, key="market", on_picked_change=_choose_picked_coin)
     note, lookup = st.columns([3, 1], vertical_alignment="center")
     note.caption(
         f"The {len(quotes)} most traded coins, with their change and chart over 24 hours. "
-        "Data by [Binance](https://www.binance.com)."
+        "Click one for its full chart. Data by [Binance](https://www.binance.com)."
     )
-    symbol = lookup.selectbox(
+    lookup.selectbox(
         "Look up a coin",
-        sorted(coin.symbol for coin in coins),
+        symbols,
         index=None,
+        key="coin",
         placeholder=f"Look up any of {len(coins)} coins",
         label_visibility="collapsed",
     )
-    if symbol:
+    if chosen:
+        show_coin(client, chosen)
+
+
+def show_coin(client: ApiClient, symbol: str) -> None:
+    with st.container(border=True, key="coin-chart"):
+        heading, chart = st.container(), st.container()
+        label = st.segmented_control(
+            "Period of the chart",
+            list(CHART_PERIODS),
+            default="24 hours",
+            required=True,
+            key="chart-period",
+            label_visibility="collapsed",
+        )
+        period, axis_format, time_format = CHART_PERIODS[label]
         try:
-            show_coin(client.market_coin(symbol))
+            history = client.market_history(symbol, period)
         except ApiError as error:
             st.error(str(error))
+            return
+        heading.html(
+            f'<div class="full">{price_heading(history.quote, history.change_percent)}</div>'
+        )
+        chart.altair_chart(price_chart(history, axis_format, time_format), width="stretch")
+        facts = {
+            f"Lowest in {label}": format_price(history.low),
+            f"Highest in {label}": format_price(history.high),
+            "Traded in 24 hours": f"${history.quote.volume / 1e6:,.1f} million",
+        }
+        rows = [f"<div><dt>{name}</dt><dd>{fact}</dd></div>" for name, fact in facts.items()]
+        st.html(f"<dl>{''.join(rows)}</dl>")
+        st.caption("Point at the chart for the price at any time. Times are in your time zone.")
 
 
-def show_coin(quote: Quote) -> None:
-    facts = {
-        "Lowest in 24 hours": format_price(quote.low),
-        "Highest in 24 hours": format_price(quote.high),
-        "Traded in 24 hours": f"${quote.volume / 1e6:,.1f} million",
-    }
-    rows = "".join(f"<dt>{name}</dt><dd>{value}</dd>" for name, value in facts.items())
-    st.html(f'<div class="coin">{quote_card(quote)}<dl>{rows}</dl></div>')
+def price_chart(
+    history: History, axis_format: str, time_format: str
+) -> alt.LayerChart | alt.FacetChart:
+    """A line with the time and price at the pointer. The browser shows times in its own zone."""
+    color = BULLISH_COLOR if history.change_percent >= 0 else BEARISH_COLOR
+    values = [
+        {
+            "time": point.time.timestamp() * 1000,
+            "price": point.price,
+            "Price": format_price(point.price),
+        }
+        for point in history.points
+    ]
+    prices = [point.price for point in history.points]
+    margin = 0.08 * (max(prices) - min(prices)) or 0.01 * max(prices)
+    bottom, top = min(prices) - margin, max(prices) + margin
+    base = alt.Chart(alt.InlineData(values=values)).encode(
+        x=alt.X("time:T", axis=alt.Axis(title=None, format=axis_format, grid=False, tickCount=6)),
+        y=alt.Y(
+            "price:Q",
+            axis=alt.Axis(title=None, format="$,.6~r", tickCount=5),
+            scale=alt.Scale(domain=[bottom, top], nice=False),
+        ),
+    )
+    nearest = alt.selection_point(
+        on="pointermove", clear="pointerout", nearest=True, fields=["time"], empty=False
+    )
+    area = base.mark_area(color=color, opacity=0.15).encode(y2=alt.datum(bottom))
+    line = base.mark_line(color=color, strokeWidth=2)
+    pointer = (
+        base.mark_rule(color=LABEL_COLOR)
+        .encode(
+            y=alt.value(0),
+            y2=alt.value("height"),
+            opacity=alt.condition(nearest, alt.value(0.7), alt.value(0)),
+            tooltip=[alt.Tooltip("time:T", title="Time", format=time_format), "Price:N"],
+        )
+        .add_params(nearest)
+    )
+    dot = base.mark_point(color=color, filled=True, size=70).encode(
+        opacity=alt.condition(nearest, alt.value(1), alt.value(0))
+    )
+    return alt.layer(area, line, dot, pointer).properties(height=260)
 
 
 def show_story(story: Story, icons: Mapping[str, str]) -> None:

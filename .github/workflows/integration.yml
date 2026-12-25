@@ -51,4 +51,8 @@ jobs:
           market = Market()
           top = market.top()
           print(len(market.coins()), 'coins:', *(f'{q.symbol} {q.price} {q.change_percent:.2f}%' for q in top), sep='\n')
+          for period, count in {'day': 280, 'week': 160, 'month': 170, 'year': 350}.items():
+              history = market.history('BTC', period)
+              print(period, len(history.points), 'prices from', history.points[0].time)
+              assert len(history.points) > count
           assert len(market.coins()) > 200 and len(top) == TOP_COINS and all(len(q.day) > 40 for q in top)"

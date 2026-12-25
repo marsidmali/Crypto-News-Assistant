@@ -9,7 +9,7 @@ import httpx
 from pydantic import TypeAdapter
 
 from crypto_news.api import ChatAnswer, Health, Stories
-from crypto_news.market import Quote
+from crypto_news.market import History, Period, Quote
 from crypto_news.models import Article, Briefing
 from crypto_news.store import DaySentiment, Overview
 
@@ -53,7 +53,7 @@ class ApiClient:
             response = self._http.request(method, path, **options)
         except httpx.HTTPError as error:
             raise ApiUnavailableError(UNAVAILABLE) from error
-        if response.status_code in (429, 503):
+        if response.status_code in (404, 429, 503):
             try:
                 raise ApiError(str(response.json()["detail"]))
             except (ValueError, KeyError, TypeError):
@@ -79,8 +79,8 @@ class ApiClient:
     def market_coins(self) -> list[Quote]:
         return _QUOTES.validate_json(self._get("/market/coins"))
 
-    def market_coin(self, symbol: str) -> Quote:
-        return Quote.model_validate_json(self._get(f"/market/coins/{symbol}"))
+    def market_history(self, symbol: str, period: Period) -> History:
+        return History.model_validate_json(self._get(f"/market/coins/{symbol}", period=period))
 
     def briefing(self) -> Briefing | None:
         return _BRIEFING.validate_json(self._get("/briefing"))

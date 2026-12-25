@@ -1,3 +1,5 @@
+from datetime import UTC, datetime, timedelta
+
 import httpx
 import pytest
 from conftest import binance
@@ -21,13 +23,23 @@ def test_only_coins_are_listed_by_trading_volume() -> None:
     assert coins[0].logo.endswith("/BTC.png")
 
 
-def test_the_top_coins_and_any_single_one_have_a_chart(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_top_coins_have_a_small_chart(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(market, "TOP_COINS", 1)
     live = Market(binance({"BTC": (48.0, 50.0), "ETH": (10.0, 9.0)}))
     assert [(quote.symbol, quote.day) for quote in live.top()] == [("BTC", [48, 50, 50])]
-    eth = live.quote("eth")
-    assert eth and (eth.price, eth.low, eth.high, eth.day) == (9, 9, 10, [10, 9, 9])
-    assert live.quote("NOPE") is None
+
+
+def test_any_coin_has_a_history_with_times() -> None:
+    live = Market(binance({"BTC": (48.0, 50.0), "ETH": (10.0, 9.0)}))
+    year = live.history("eth", "year")
+    assert year and [point.price for point in year.points] == [10, 9, 9]
+    assert year.points[1].time == datetime(1970, 1, 1, 0, 30, tzinfo=UTC)
+    assert datetime.now(UTC) - year.points[-1].time < timedelta(minutes=1)
+    assert (round(year.change_percent, 1), year.low, year.high) == (-10, 9, 11)
+
+    day = live.history("ETH", "day")
+    assert day and (day.low, day.high) == (9, 10)  # As Binance reports them for 24 hours.
+    assert live.history("NOPE", "day") is None
 
 
 def test_visitors_share_the_prices_and_old_ones_disappear(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -58,4 +70,6 @@ def test_a_missing_chart_does_not_hide_the_price() -> None:
             raise httpx.ConnectTimeout("too slow")
         return answers.handle_request(request)
 
-    assert [quote.day for quote in Market(httpx.MockTransport(respond)).top()] == [[50]]
+    live = Market(httpx.MockTransport(respond))
+    assert [quote.day for quote in live.top()] == [[50]]
+    assert live.history("BTC", "day") is None

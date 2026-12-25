@@ -3,9 +3,10 @@
 import logging
 import re
 import time
-from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime
 from threading import Lock
+from typing import Literal, NamedTuple
 
 import httpx
 from pydantic import BaseModel, TypeAdapter
@@ -18,11 +19,22 @@ LOGO_URL = "https://bin.bnbstatic.com/static/assets/logos/{}.png"
 
 TOP_COINS = 40
 PRICE_SECONDS = 50  # Less than the minute after which the page asks again.
-CHART_SECONDS = 600
+CHART_SECONDS = 300
 MAX_AGE_SECONDS = 3600
 
 # Binance also trades stocks as tokens. Their symbols end in B, like those of these coins.
 _COINS_ENDING_IN_B = {"ARB", "BB", "BNB", "CKB", "DGB", "SHIB", "TRB", "YB"}
+
+Period = Literal["day", "week", "month", "year"]
+
+# The length and the number of Binance's candles in each chart.
+_SMALL_CHART = ("30m", 48)
+_CHARTS: dict[Period, tuple[str, int]] = {
+    "day": ("5m", 288),
+    "week": ("1h", 168),
+    "month": ("4h", 180),
+    "year": ("1d", 365),
+}
 
 
 class _Ticker(BaseModel):
@@ -46,6 +58,28 @@ class Quote(BaseModel):
     high: float
     volume: float
     day: list[float] = []
+
+
+class Point(BaseModel):
+    time: datetime
+    price: float
+
+
+class History(BaseModel):
+    """A coin's price over a period, up to now."""
+
+    quote: Quote
+    change_percent: float
+    low: float
+    high: float
+    points: list[Point]
+
+
+class _Candle(NamedTuple):
+    time: datetime
+    open: float
+    high: float
+    low: float
 
 
 def _to_quote(ticker: _Ticker) -> Quote | None:
@@ -76,7 +110,7 @@ class Market:
         self._lock = Lock()
         self._quotes: dict[str, Quote] = {}
         self._tried_at = self._updated_at = float("-inf")
-        self._charts: dict[str, tuple[float, list[float]]] = {}
+        self._charts: dict[tuple[str, str], tuple[float, list[_Candle]]] = {}
 
     def coins(self) -> list[Quote]:
         """All coins, by trading volume over 24 hours. Empty if there are no current prices."""
@@ -93,13 +127,35 @@ class Market:
             return list(self._quotes.values()) if current else []
 
     def top(self) -> list[Quote]:
-        """The most traded coins, with their charts."""
-        return self._with_charts(self.coins()[:TOP_COINS])
+        """The most traded coins, with small charts."""
+        quotes = self.coins()[:TOP_COINS]
+        with ThreadPoolExecutor(8) as pool:
+            charts = list(
+                pool.map(lambda quote: self._candles(quote.symbol, *_SMALL_CHART), quotes)
+            )
+        return [
+            quote.model_copy(update={"day": [*(candle.open for candle in chart), quote.price]})
+            for quote, chart in zip(quotes, charts, strict=True)
+        ]
 
-    def quote(self, symbol: str) -> Quote | None:
-        """One coin with its chart."""
-        found = [quote for quote in self.coins() if quote.symbol == symbol.upper()]
-        return self._with_charts(found)[0] if found else None
+    def history(self, symbol: str, period: Period) -> History | None:
+        """None if there is no current price or chart of this coin."""
+        quote = next((coin for coin in self.coins() if coin.symbol == symbol.upper()), None)
+        candles = self._candles(quote.symbol, *_CHARTS[period]) if quote else []
+        if not quote or not candles:
+            return None
+        now = Point(time=datetime.now(UTC), price=quote.price)
+        history = History(
+            quote=quote,
+            change_percent=100 * (quote.price / candles[0].open - 1),
+            low=min(quote.price, *(candle.low for candle in candles)),
+            high=max(quote.price, *(candle.high for candle in candles)),
+            points=[*(Point(time=candle.time, price=candle.open) for candle in candles), now],
+        )
+        if period == "day":  # The same numbers as in the list of coins.
+            history.change_percent = quote.change_percent
+            history.low, history.high = quote.low, quote.high
+        return history
 
     def _fetch_quotes(self) -> dict[str, Quote]:
         parameters = {"type": "MINI", "symbolStatus": "TRADING"}
@@ -110,29 +166,24 @@ class Market:
         quotes.sort(key=lambda quote: quote.volume, reverse=True)
         return {quote.symbol: quote for quote in quotes}
 
-    def _with_charts(self, quotes: Sequence[Quote]) -> list[Quote]:
-        with ThreadPoolExecutor(8) as pool:
-            charts = list(pool.map(lambda quote: self._chart(quote.symbol), quotes))
-        return [
-            quote.model_copy(update={"day": [*chart, quote.price]})
-            for quote, chart in zip(quotes, charts, strict=True)
-        ]
-
-    def _chart(self, symbol: str) -> list[float]:
-        """The prices of the last 24 hours, half an hour apart. Empty if they are unavailable."""
-        fetched_at, chart = self._charts.get(symbol, (float("-inf"), []))
+    def _candles(self, symbol: str, interval: str, count: int) -> list[_Candle]:
+        """The latest candles, oldest first. Empty if they are unavailable."""
+        fetched_at, candles = self._charts.get((symbol, interval), (float("-inf"), []))
         if time.monotonic() - fetched_at < CHART_SECONDS:
-            return chart
+            return candles
         parameters: dict[str, str | int] = {
             "symbol": f"{symbol}USDT",
-            "interval": "30m",
-            "limit": 48,
+            "interval": interval,
+            "limit": count,
         }
         try:
             response = self._client.get(f"{API_URL}/klines", params=parameters)
             response.raise_for_status()
-            chart = [float(candle[1]) for candle in response.json()]
+            candles = [
+                _Candle(datetime.fromtimestamp(start / 1000, UTC), *map(float, prices[:3]))
+                for start, *prices in response.json()
+            ]
         except (httpx.HTTPError, ValueError) as error:
             logger.warning("No chart for %s: %s", symbol, error)
-        self._charts[symbol] = (time.monotonic(), chart)
-        return chart
+        self._charts[symbol, interval] = (time.monotonic(), candles)
+        return candles

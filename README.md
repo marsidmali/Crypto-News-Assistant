@@ -15,8 +15,8 @@ models with [Ollama](https://ollama.com), using **Gemma 4 12B** by default.
 - **Search** by words and by meaning, so that "stolen funds" also finds "Coinbase confirms exploit".
 - **Sentiment** by coin and over time.
 - **Chat assistant** that searches the articles and cites them.
-- **Live prices** of the 40 most traded coins in a moving strip, and a lookup for hundreds of others, with
-  charts over 24 hours.
+- **Live prices** of the 40 most traded coins in a moving strip, and a lookup for hundreds of others. Each has
+  an interactive chart, from 24 hours to a year.
 - **JSON API** with interactive documentation.
 - **Four updates a day**, which keep working when a source is down.
 

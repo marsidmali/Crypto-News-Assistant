@@ -25,7 +25,8 @@ def binance(prices: Mapping[str, tuple[float, float]]) -> httpx.MockTransport:
     def respond(request: httpx.Request) -> httpx.Response:
         if request.url.path.endswith("/klines"):
             before, now = prices[request.url.params["symbol"].removesuffix("USDT")]
-            return httpx.Response(200, json=[[0, str(before)], [1_800_000, str(now)]])
+            candles = [[0, before, before + 1, before - 1, now], [1_800_000, now, now, now, now]]
+            return httpx.Response(200, json=[[c[0], *map(str, c[1:])] for c in candles])
         tickers = [
             {
                 "symbol": f"{symbol}USDT",

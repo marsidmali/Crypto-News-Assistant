@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 from crypto_news.assistant import MAX_QUESTION_LENGTH, Answer, AssistantError
 from crypto_news.config import bootstrap
 from crypto_news.edition import BRIEFING_LIFETIME
-from crypto_news.market import Quote
+from crypto_news.market import History, Period, Quote
 from crypto_news.models import (
     Article,
     Briefing,
@@ -147,11 +147,12 @@ def market_coins(service: Service) -> list[Quote]:
 
 
 @app.get("/market/coins/{symbol}")
-def market_coin(service: Service, symbol: str) -> Quote:
-    quote = service.market.quote(symbol)
-    if not quote:
-        raise HTTPException(404, "There is no current price for this coin.")
-    return quote
+def market_history(service: Service, symbol: str, period: Period = "day") -> History:
+    """A coin's price over a period, with times."""
+    history = service.market.history(symbol, period)
+    if not history:
+        raise HTTPException(404, "There is no chart of this coin right now.")
+    return history
 
 
 @app.get("/trend")

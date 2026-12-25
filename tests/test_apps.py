@@ -80,7 +80,9 @@ def test_api_lists_and_searches_articles() -> None:
 def test_api_serves_the_market() -> None:
     with TestClient(app) as client:
         assert [quote["symbol"] for quote in client.get("/market").json()] == [*PRICES]
-        assert client.get("/market/coins/eth").json()["price"] == 9
+        week = client.get("/market/coins/eth", params={"period": "week"}).json()
+        assert (week["quote"]["price"], len(week["points"])) == (9, 3)
+        assert client.get("/market/coins/eth", params={"period": "century"}).status_code == 422
         assert client.get("/market/coins/nope").status_code == 404
 
 
@@ -217,7 +219,33 @@ def test_page_shows_prices_and_logos_and_looks_up_a_coin(web: None) -> None:
     assert lookup.options == [*PRICES]
     lookup.select("ETH").run()
     assert not page.exception
-    assert "Traded in 24 hours" in " ".join(element.proto.body for element in page.get("html"))
+    assert "Highest in 24 hours" in " ".join(element.proto.body for element in page.get("html"))
+    charts = len(page.get("vega_lite_chart"))
+    assert charts
+
+    page.segmented_control(key="chart-period").select("1 year").run()
+    assert not page.exception
+    assert "Highest in 1 year" in " ".join(element.proto.body for element in page.get("html"))
+    assert len(page.get("vega_lite_chart")) == charts
+
+
+def test_a_click_on_a_card_opens_its_coin(web: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    page = AppTest.from_file(APP, default_timeout=30).run()
+    charts = len(page.get("vega_lite_chart"))
+    page.session_state["coin"] = "PEPE"  # What the strip does with a click.
+    page.run()
+    assert not page.exception
+    assert len(page.get("vega_lite_chart")) == charts + 1
+    [strip] = page.get("bidi_component")
+    assert "quote chosen" in str(strip.proto)
+
+    offline = httpx.MockTransport(lambda _: httpx.Response(503))
+    live = app.state.service.market
+    monkeypatch.setattr(live, "_charts", {})
+    monkeypatch.setattr(live, "_client", httpx.Client(transport=offline))
+    page.run()
+    assert not page.exception
+    assert [error.value for error in page.error] == ["There is no chart of this coin right now."]
 
 
 def test_page_works_without_prices(web: None, monkeypatch: pytest.MonkeyPatch) -> None:
