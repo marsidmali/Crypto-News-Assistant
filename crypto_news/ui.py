@@ -11,7 +11,7 @@ from urllib.parse import quote as percent_encode
 import altair as alt
 
 # Altair fails if another visitor's thread is still importing pandas, so import it up front.
-import pandas as pd
+import pandas  # noqa: F401
 import streamlit as st
 from starlette.requests import Request
 from starlette.responses import Response
@@ -343,9 +343,6 @@ def show_sentiment_chart(title: str, note: str, rows: list[tuple[str, int, int]]
     st.caption(note)
     chart = alt.layer(bars, right, left).properties(height=alt.Step(26))
     st.altair_chart(chart, width="stretch", height="content")
-    with st.expander("View as a table"):
-        table = [{"": label, "Bullish": up, "Bearish": down} for label, up, down in rows]
-        st.dataframe(pd.DataFrame(table), hide_index=True)
 
 
 def show_charts(overview: Overview, trend: list[DaySentiment], coin: str | None) -> None:
