@@ -139,13 +139,27 @@
 }
 
 .st-key-coin-chart dl {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem 2.5rem;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 0.5rem;
   margin: 0;
   padding: 0;
+  text-align: center;
   color: #a5b1c7;
   font-size: 0.875rem;
+}
+
+.st-key-coin-chart dl > div {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+
+/* The periods go above the price on phones, away from the chart's own buttons. */
+@media (max-width: 640px) {
+  .st-key-coin-chart [data-testid="stHorizontalBlock"] {
+    flex-wrap: wrap-reverse;
+  }
 }
 
 .st-key-coin-chart dd {

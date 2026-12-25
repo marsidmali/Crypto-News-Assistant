@@ -179,8 +179,9 @@ def show_market(client: ApiClient) -> None:
 
 def show_coin(client: ApiClient, symbol: str) -> None:
     with st.container(border=True, key="coin-chart"):
-        heading, chart = st.container(), st.container()
-        label = st.segmented_control(
+        heading, choice = st.columns([2, 3])
+        choice = choice.container(horizontal=True, horizontal_alignment="right")
+        label = choice.segmented_control(
             "Period of the chart",
             list(CHART_PERIODS),
             default="24 hours",
@@ -197,7 +198,7 @@ def show_coin(client: ApiClient, symbol: str) -> None:
         heading.html(
             f'<div class="full">{price_heading(history.quote, history.change_percent)}</div>'
         )
-        chart.altair_chart(price_chart(history, axis_format, time_format), width="stretch")
+        st.altair_chart(price_chart(history, axis_format, time_format), width="stretch")
         facts = {
             f"Lowest in {label}": format_price(history.low),
             f"Highest in {label}": format_price(history.high),
@@ -205,7 +206,6 @@ def show_coin(client: ApiClient, symbol: str) -> None:
         }
         rows = [f"<div><dt>{name}</dt><dd>{fact}</dd></div>" for name, fact in facts.items()]
         st.html(f"<dl>{''.join(rows)}</dl>")
-        st.caption("Point at the chart for the price at any time. Times are in your time zone.")
 
 
 def price_chart(
