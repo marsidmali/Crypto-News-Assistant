@@ -4,8 +4,8 @@ name: Update news
 
 on:
   schedule:
-    # GitHub can skip a scheduled run, so there is one every half hour, in UTC. Only those that find
-    # the news outdated during the day in Athens update it: about every three hours.
+    # Every half hour from 9:07 to 18:37 in Athens. These times are in UTC and cover summer and
+    # winter, so the first job skips the runs outside of the day.
     - cron: "7,37 6-16 * * *"
   workflow_dispatch:
 
@@ -25,7 +25,7 @@ jobs:
     outputs:
       outdated: ${{ steps.age.outputs.outdated }}
     steps:
-      - name: Is the news outdated?
+      - name: Is it day, and was there no update just now?
         id: age
         run: |
           finished=$(curl --silent --fail --location "$NEWS_URL" | jq --raw-output .report.finished_at || true)
@@ -35,7 +35,7 @@ jobs:
           outdated=false
           if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
             outdated=true
-          elif [[ "$minutes" -ge 130 && "$hour" -ge 9 && "$hour" -le 18 ]]; then
+          elif [[ "$minutes" -ge 15 && "$hour" -ge 9 && "$hour" -le 18 ]]; then
             outdated=true
           fi
           echo "outdated=$outdated" >> "$GITHUB_OUTPUT"
@@ -64,7 +64,14 @@ jobs:
       - run: uv sync --locked --no-dev
       - run: bash scripts/start_ollama.sh "$LLM_MODEL"
       - name: Continue from the previous edition
-        run: uv run --no-sync crypto-news refresh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Without it, the new edition would lose the earlier articles. So stop if it cannot be read.
+          if gh release view news --json assets --jq '.assets[].name' 2>/dev/null | grep --quiet news.json; then
+            curl --fail --silent --show-error --location --retry 5 --retry-all-errors --output /dev/null "$NEWS_URL"
+          fi
+          uv run --no-sync crypto-news refresh
       - name: Collect and analyse
         run: uv run --no-sync crypto-news ingest
       - name: Publish
@@ -74,5 +81,5 @@ jobs:
           uv run --no-sync crypto-news export news.json
           gh release view news >/dev/null 2>&1 ||
             gh release create news --prerelease --title "Latest news" \
-              --notes "The analysed news of the last days, updated four times a day."
+              --notes "The analysed news of the last days, updated every half hour during the day in Athens."
           gh release upload news news.json --clobber

@@ -18,7 +18,7 @@ models with [Ollama](https://ollama.com), using **Gemma 4 12B** by default.
 - **Live prices** of the most traded coins in a moving strip, and a lookup for hundreds of others. Each has
   an interactive chart, from 24 hours to a year.
 - **JSON API** with interactive documentation.
-- **Four updates a day**, which keep working when a source is down.
+- **Updates every half hour** during the day, which keep working when a source is down.
 
 ## Architecture
 
@@ -33,13 +33,13 @@ flowchart LR
     api <--> ui[Streamlit]
 ```
 
-Every three hours from 9:00 to 18:00 Greek time, a job collects the news, analyses it and publishes the result as
-one file. Every running copy
-of the app reads that file by itself, so none of them needs a model or a key to show the analysed news.
+Every half hour from 9:00 to 19:00 Greek time, a job collects the news, analyses it and publishes the result as
+one file. Every running copy of the app reads that file by itself, so none of them needs a model or a key to show
+the analysed news.
 
 | Component | Technology | Role |
 |---|---|---|
-| Collector | httpx, feedparser | Reads all feeds concurrently, four times a day |
+| Collector | httpx, feedparser | Reads all feeds concurrently, every half hour |
 | Analysis | Pydantic AI, Ollama | Returns a validated summary, sentiment and list of coins, and the briefing |
 | Storage | PostgreSQL, pgvector | Articles, embeddings, conversations and usage limits, with versioned migrations |
 | Search | Full-text and vector search | Fuses both rankings in one query, favours recent news, and drops weak matches |
@@ -145,7 +145,7 @@ uv run crypto-news ask "Any ETF news?"
 
 | Workflow | Purpose |
 |---|---|
-| Update news | Collects, analyses and publishes the news four times a day |
+| Update news | Collects, analyses and publishes the news every half hour |
 | CI | Linting, types, tests, and that a fresh clone starts and shows real news |
 | Integration | The whole pipeline with real feeds, the real model and a real database |
 | Analysis quality | The model must judge at least 10 of 12 labelled articles correctly |
