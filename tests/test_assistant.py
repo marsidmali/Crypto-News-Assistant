@@ -5,25 +5,19 @@ import httpx2
 import pytest
 from conftest import MakeArticle, binance
 from pydantic_ai.exceptions import ModelHTTPError
-from pydantic_ai.messages import (
-    ModelMessage,
-    ModelResponse,
-    TextPart,
-    ToolCallPart,
-    ToolReturnPart,
-)
+from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart, ToolCallPart, ToolReturnPart
 from pydantic_ai.models.fallback import FallbackModel
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.models.ollama import OllamaModel
 from pydantic_ai.models.test import TestModel
 from pydantic_ai.providers.ollama import OllamaProvider
 
-from crypto_news.analysis import analyse
-from crypto_news.assistant import AssistantError, Conversation, ask
+from crypto_news.api.assistant import AssistantError, Conversation, ask
+from crypto_news.api.market import Market
 from crypto_news.llm import load_model
-from crypto_news.market import Market
-from crypto_news.search import SearchEngine
-from crypto_news.store import Store
+from crypto_news.news.analysis import analyse
+from crypto_news.storage.search import SearchEngine
+from crypto_news.storage.store import Store
 
 MARKET = Market(binance({"BTC": (48.0, 50.0), "ETH": (10.0, 9.0)}))
 
@@ -215,7 +209,7 @@ def test_a_backup_model_answers_when_the_first_one_is_slow(
         await asyncio.sleep(30)
         return says("Too late")
 
-    monkeypatch.setattr("crypto_news.assistant.BACKUP_AFTER_SECONDS", 0.1)
+    monkeypatch.setattr("crypto_news.api.assistant.BACKUP_AFTER_SECONDS", 0.1)
     engine = SearchEngine(store, None)
     model = FallbackModel(FunctionModel(think), scripted(says("Hi")))
     answer = asyncio.run(ask("Hi", engine, MARKET, model, Conversation()))

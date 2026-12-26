@@ -1,44 +1,21 @@
-# Configuration
-config.json
+# Settings and secrets
+.env
+.streamlit/secrets.toml
 
 # Python
 __pycache__/
 *.py[cod]
-*$py.class
-*.so
-.Python
-env/
-build/
-develop-eggs/
-dist/
-downloads/
-eggs/
-.eggs/
-lib/
-lib64/
-parts/
-sdist/
-var/
-wheels/
 *.egg-info/
-.installed.cfg
-*.egg
-
-# Virtual Environment
-venv/
-ENV/
-
-# IDE
-.idea/
-.vscode/
-*.swp
-*.swo
-
-# Local settings, secrets and data
-.env
-.streamlit/secrets.toml
-data/
+build/
+dist/
 .venv/
+venv/
+
+# Tools
 .mypy_cache/
 .pytest_cache/
 .ruff_cache/
+
+# Editors
+.idea/
+.vscode/

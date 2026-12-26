@@ -5,8 +5,8 @@ from conftest import MakeArticle
 from pydantic_ai.messages import ModelMessage, ModelResponse, ToolCallPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 
-from crypto_news.briefing import write_briefing
 from crypto_news.models import Briefing, Story
+from crypto_news.news.briefing import write_briefing
 
 
 def brief(

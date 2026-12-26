@@ -7,13 +7,13 @@ from uuid import UUID, uuid4
 from pydantic import TypeAdapter
 from pydantic_ai.messages import ModelMessagesTypeAdapter
 
-from crypto_news.assistant import Answer, AssistantError, Conversation, ask
+from crypto_news.api.assistant import Answer, AssistantError, Conversation, ask
+from crypto_news.api.market import Market
 from crypto_news.config import Settings
-from crypto_news.edition import refresh
-from crypto_news.market import Market
 from crypto_news.models import Article
-from crypto_news.search import LocalEmbedder, SearchEngine
-from crypto_news.store import Store, StoredConversation
+from crypto_news.news.edition import refresh
+from crypto_news.storage.search import LocalEmbedder, SearchEngine
+from crypto_news.storage.store import Store, StoredConversation
 
 logger = logging.getLogger(__name__)
 

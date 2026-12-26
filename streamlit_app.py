@@ -3,6 +3,7 @@
 import streamlit as st
 from starlette.routing import Route
 
-from crypto_news.ui import logo, page, wake
+from crypto_news.web.page import page
+from crypto_news.web.routes import logo, wake
 
 app = st.App(page, routes=[Route("/logos/{symbol}", logo), Route("/wake", wake)])

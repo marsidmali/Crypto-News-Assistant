@@ -7,12 +7,14 @@ from urllib.parse import quote as percent_encode
 from uuid import UUID
 
 import httpx
+import streamlit as st
 from pydantic import TypeAdapter
 
-from crypto_news.api import ChatAnswer, Health, Stories
-from crypto_news.market import History, Period, Quote
+from crypto_news.api.app import ChatAnswer, Health, Stories
+from crypto_news.api.market import History, Period, Quote
+from crypto_news.config import bootstrap
 from crypto_news.models import Article, Briefing
-from crypto_news.store import DaySentiment, Overview
+from crypto_news.storage.store import DaySentiment, Overview
 
 _ARTICLES = TypeAdapter(list[Article])
 _BRIEFING = TypeAdapter(Briefing | None)
@@ -101,3 +103,9 @@ class ApiClient:
     def ask(self, question: str, conversation_id: UUID | None) -> ChatAnswer:
         body = {"question": question, "conversation_id": conversation_id and str(conversation_id)}
         return ChatAnswer.model_validate_json(self._request("POST", "/ask", json=body).content)
+
+
+@st.cache_resource
+def get_client() -> ApiClient:
+    settings = bootstrap()
+    return ApiClient.connect(settings.api_url, settings.api_key)

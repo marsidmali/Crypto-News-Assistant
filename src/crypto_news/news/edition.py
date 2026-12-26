@@ -8,9 +8,9 @@ from pydantic import BaseModel
 
 from crypto_news.config import Settings
 from crypto_news.models import Article, ArticleAnalysis, RunReport
-from crypto_news.pipeline import embed_new, ingest
-from crypto_news.search import Embedder
-from crypto_news.store import Filters, Store
+from crypto_news.news.pipeline import embed_new, ingest
+from crypto_news.storage.search import Embedder
+from crypto_news.storage.store import Filters, Store
 
 logger = logging.getLogger(__name__)
 

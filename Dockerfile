@@ -10,14 +10,14 @@ RUN uv sync --locked --no-dev --no-install-project
 
 COPY README.md streamlit_app.py ./
 COPY .streamlit .streamlit
-COPY crypto_news crypto_news
+COPY src src
 RUN uv sync --locked --no-dev
 
 ENV PATH="/app/.venv/bin:$PATH" FASTEMBED_CACHE_PATH=/app/models
 RUN useradd --create-home app && mkdir models && chown app models
 USER app
 # Bundle the embedding model.
-RUN python -c "from crypto_news.search import LocalEmbedder; LocalEmbedder().embed(['ready'])"
+RUN python -c "from crypto_news.storage.search import LocalEmbedder; LocalEmbedder().embed(['ready'])"
 
 # SERVICE is "api" or "web". PORT sets the port.
 ENV SERVICE=api

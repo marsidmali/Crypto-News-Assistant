@@ -18,19 +18,12 @@ from pydantic_ai.models import infer_model
 from streamlit.testing.v1 import AppTest
 
 from crypto_news import cli
-from crypto_news.api import app
-from crypto_news.client import ApiClient, ApiError
+from crypto_news.api.app import app
+from crypto_news.api.market import Market
 from crypto_news.config import bootstrap, get_settings
-from crypto_news.market import Market
-from crypto_news.models import (
-    ArticleAnalysis,
-    Briefing,
-    FeedStatus,
-    Link,
-    RunReport,
-    Topic,
-)
-from crypto_news.store import Store
+from crypto_news.models import ArticleAnalysis, Briefing, FeedStatus, Link, RunReport, Topic
+from crypto_news.storage.store import Store
+from crypto_news.web.client import ApiClient, ApiError
 
 PRICES = {"BTC": (48, 50), "ETH": (10, 9), "PEPE": (4e-6, 3.9431e-6)}
 APP = Path(__file__).parent.parent / "streamlit_app.py"
@@ -43,7 +36,7 @@ def web_server() -> TestClient:
 
 
 def open_page() -> AppTest:
-    script = "from crypto_news.ui import page\n\npage()"
+    script = "from crypto_news.web.page import page\n\npage()"
     return AppTest.from_string(script, default_timeout=30).run()
 
 
@@ -63,7 +56,7 @@ def environment(
     monkeypatch.setenv("EMBEDDINGS_ENABLED", "false")
     monkeypatch.setenv("QUESTIONS_PER_DAY", "2")
     get_settings.cache_clear()
-    monkeypatch.setattr("crypto_news.service.Market", lambda: Market(binance(PRICES)))
+    monkeypatch.setattr("crypto_news.api.service.Market", lambda: Market(binance(PRICES)))
 
     store.add(
         [
@@ -178,7 +171,8 @@ def web(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     """Connects the web app's pages to the API without a network."""
     with TestClient(app) as http:
         client = ApiClient(http, retry_delays=())  # type: ignore[arg-type]
-        monkeypatch.setattr("crypto_news.ui.get_client", lambda: client)
+        monkeypatch.setattr("crypto_news.web.page.get_client", lambda: client)
+        monkeypatch.setattr("crypto_news.web.routes.get_client", lambda: client)
         yield
 
 
@@ -264,7 +258,7 @@ def test_other_sites_can_wake_the_app(web: None, monkeypatch: pytest.MonkeyPatch
     assert (ready.status_code, ready.headers["access-control-allow-origin"]) == (200, "*")
 
     asleep = api_client(lambda _: httpx.Response(502), retries=0)
-    monkeypatch.setattr("crypto_news.ui.get_client", lambda: asleep)
+    monkeypatch.setattr("crypto_news.web.routes.get_client", lambda: asleep)
     assert client.get("/wake").status_code == 503
 
 
@@ -360,7 +354,7 @@ def test_pages_explain_an_unreachable_api(monkeypatch: pytest.MonkeyPatch) -> No
     def refuse(request: httpx.Request) -> httpx.Response:
         raise httpx.ConnectError("refused")
 
-    monkeypatch.setattr("crypto_news.ui.get_client", lambda: api_client(refuse, retries=1))
+    monkeypatch.setattr("crypto_news.web.page.get_client", lambda: api_client(refuse, retries=1))
     page = open_page()
     assert not page.exception
     assert page.error[0].value.startswith("The news service cannot be reached")
