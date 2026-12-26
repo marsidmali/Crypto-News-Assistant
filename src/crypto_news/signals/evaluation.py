@@ -97,3 +97,15 @@ def loss(predictions: pd.DataFrame) -> float:
         1 - known["up"] - known["down"],
     )
     return float(-np.log(np.clip(chance, 1e-6, 1)).mean())
+
+
+def direction_loss(predictions: pd.DataFrame) -> float:
+    """How wrong the chances are for up against down, if one of the two prices was reached.
+
+    How much a price moves is much easier to predict than the direction. A model that only knows
+    the first has a low `loss`, but cannot earn anything with it.
+    """
+    moved = predictions[predictions["result"].isin([1, -1])]
+    up = moved["up"] / (moved["up"] + moved["down"])
+    chance = np.where(moved["result"] == 1, up, 1 - up)
+    return float(-np.log(np.clip(chance, 1e-6, 1)).mean())

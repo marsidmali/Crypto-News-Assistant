@@ -15,6 +15,7 @@ from crypto_news.signals import models
 from crypto_news.signals.data import CANDLES_PER_DAY, fetch_all, fetch_fear_and_greed
 from crypto_news.signals.evaluation import (
     choose,
+    direction_loss,
     hold_gains,
     judge,
     loss,
@@ -100,7 +101,8 @@ def compare(folder: Path, days: int) -> pd.DataFrame:
     for name, predictions in found.items():
         trades = run_trades(predictions, choose(predictions))
         rows[name] = {
-            "better_than_usual": 100 * (1 - loss(predictions) / loss(usual)),
+            "chances_better": 100 * (1 - loss(predictions) / loss(usual)),
+            "direction_better": 100 * (1 - direction_loss(predictions) / direction_loss(usual)),
             "trades": len(trades),
             "won": 100 * (trades["gain"] > 0).mean(),
             "per_trade": 100 * trades["gain"].mean(),

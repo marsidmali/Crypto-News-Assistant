@@ -5,9 +5,6 @@ name: Signals experiment
 
 on:
   workflow_dispatch:
-  push:
-    branches: [signals]
-    paths: ["src/crypto_news/signals/**", ".github/workflows/signals.yml"]
 
 permissions:
   contents: read

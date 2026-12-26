@@ -41,7 +41,7 @@ jobs:
         run: uv run --locked --group signals pytest -rA tests/test_signal_models.py | tee result.txt
       - name: Show the numbers
         if: always()
-        run: grep -E "% better|per trade" result.txt | sed 's/^/::notice::/'
+        run: grep "% better" result.txt | sed 's/^/::notice::/'
 
   docker:
     runs-on: ubuntu-latest

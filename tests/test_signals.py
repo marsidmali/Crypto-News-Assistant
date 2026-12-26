@@ -7,6 +7,7 @@ from crypto_news.signals.data import fetch_candles, split_restarts
 from crypto_news.signals.evaluation import (
     COST,
     choose,
+    direction_loss,
     hold_gains,
     judge,
     loss,
@@ -198,6 +199,13 @@ def test_loss_is_lower_for_better_chances() -> None:
     table = pd.DataFrame({"result": [1, -1, 0], "up": [0.8, 0.1, 0.1], "down": [0.1, 0.8, 0.1]})
     assert loss(table) == pytest.approx(-np.log(0.8))
     assert loss(table) < loss(table.assign(up=1 / 3, down=1 / 3))
+
+
+def test_knowing_only_how_much_a_price_moves_is_not_knowing_the_direction() -> None:
+    table = pd.DataFrame({"result": [1, -1, 0], "up": [0.45, 0.45, 0.1], "down": [0.45, 0.45, 0.1]})
+    unsure = table.assign(up=1 / 3, down=1 / 3)
+    assert loss(table) < loss(unsure)
+    assert direction_loss(table) == pytest.approx(direction_loss(unsure))
 
 
 def test_a_coin_that_stopped_and_came_back_counts_as_a_new_one() -> None:

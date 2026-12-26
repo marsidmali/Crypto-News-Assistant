@@ -5,7 +5,13 @@ import pandas as pd
 import pytest
 
 from crypto_news.signals import evaluation
-from crypto_news.signals.evaluation import COST, choose, loss, predict_forward, run_trades
+from crypto_news.signals.evaluation import (
+    COST,
+    choose,
+    direction_loss,
+    predict_forward,
+    run_trades,
+)
 from crypto_news.signals.experiment import MODELS, build_table
 
 pytest.importorskip("catboost")
@@ -56,14 +62,17 @@ def pattern() -> pd.DataFrame:
 
 
 def judge_model(table: pd.DataFrame, name: str) -> tuple[float, pd.Series]:
-    """How much better than the usual chances, in percent, and what the trades earned."""
+    """How much more it knows about the direction, in percent, and what the trades earned."""
     model, inputs = MODELS[name]
     found = predict_forward(table, inputs, HORIZON, model)
     usual = predict_forward(table, [], HORIZON, MODELS["usual"][0])
     gains = run_trades(found, choose(found))["gain"] + COST
-    print(f"{name}: {100 * (1 - loss(found) / loss(usual)):.2f}% better, {len(gains)} trades")
-    print(f"before costs {100 * gains.mean():.3f}% per trade, +/- {196 * gains.sem():.3f}")
-    return 100 * (1 - loss(found) / loss(usual)), gains
+    better = 100 * (1 - direction_loss(found) / direction_loss(usual))
+    print(
+        f"{name}: direction {better:.2f}% better, {len(gains)} trades, before costs "
+        f"{100 * gains.mean():.3f}% per trade, +/- {196 * gains.sem():.3f}"
+    )
+    return better, gains
 
 
 @pytest.mark.parametrize("name", ["logistic", "catboost", "lstm"])
@@ -82,5 +91,5 @@ def test_models_find_nothing_in_pure_chance(
 ) -> None:
     monkeypatch.setattr(evaluation, "FIRST_TEST", pd.Timestamp("2022-01-01", tz="UTC"))
     better, gains = judge_model(chance, name)
-    assert better < 0.5
+    assert better < 0.2
     assert len(gains) < 30 or abs(gains.mean()) < 4 * gains.sem()
