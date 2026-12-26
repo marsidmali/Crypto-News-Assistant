@@ -16,6 +16,7 @@ logger = logging.getLogger(__name__)
 
 FRESH = timedelta(hours=24)
 BRIEFING_LIFETIME = timedelta(hours=36)
+MAX_ARTICLES = 100_000
 
 
 class Edition(BaseModel):
@@ -46,18 +47,29 @@ def download_edition(url: str, transport: httpx.BaseTransport | None = None) -> 
     return Edition.model_validate_json(response.content)
 
 
+def _analysis(article: Article) -> ArticleAnalysis | None:
+    """None if the article is not analysed yet."""
+    if article.summary is None or article.sentiment is None:
+        return None
+    return ArticleAnalysis.model_validate(article.model_dump())
+
+
 def import_edition(store: Store, edition: Edition, retention_days: int) -> int:
-    """Store the articles that are not analysed yet, and return how many."""
-    known = store.analysed_ids()
+    """Store the articles that are new or have a new analysis, and return how many."""
+    known = {article.id: _analysis(article) for article in store.articles(limit=MAX_ARTICLES)}
     oldest = datetime.now(UTC) - timedelta(days=retention_days)
     articles = [
         a
         for a in edition.articles
-        if a.id not in known and a.published_at > oldest and a.url.startswith("http")
+        if (analysis := _analysis(a))
+        and known.get(a.id) != analysis
+        and a.published_at > oldest
+        and a.url.startswith("http")
     ]
     store.add(articles)
     for article in articles:
-        store.save_analysis(article.id, ArticleAnalysis.model_validate(article.model_dump()))
+        if analysis := _analysis(article):
+            store.save_analysis(article.id, analysis)
     last = store.last_run()
     if not last or last.finished_at < edition.report.finished_at:
         store.save_run(edition.report)

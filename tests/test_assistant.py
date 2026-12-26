@@ -297,4 +297,6 @@ def test_only_a_local_ollama_server_enforces_the_format(
 
     assert result.coins == ["BTC"]
     assert ("response_format" in sent, "tools" in sent) == (enforced, not enforced)
+    # The model has to read what each field means.
+    assert "bearish: it favours a fall" in json.dumps(sent["messages" if enforced else "tools"])
     assert sent.get("reasoning_effort") == ("none" if enforced else None)

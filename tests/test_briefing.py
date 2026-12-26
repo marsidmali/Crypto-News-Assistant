@@ -27,12 +27,13 @@ def test_topics_link_to_the_stories_and_invented_ones_are_dropped(
     big = Story(article=make_article("big", "Big news"), others=[make_article("b", source="X")])
     prompts: list[str] = []
     topics = [
-        {"title": "Real", "text": "T", "stories": [1, 1, 99]},
+        {"title": "Real", "text": "T", "stories": [1, 1, 2, 99]},
         {"title": "Invented", "text": "T", "stories": [42]},
     ]
     result = brief([small, big], topics, prompts)
     assert result
     assert [topic.title for topic in result.topics] == ["Real"]
+    # The second story is from the same source.
     assert [link.url for link in result.topics[0].links] == ["https://news.test/big"]
     assert "[1] Big news (2 sources)" in prompts[0]
 

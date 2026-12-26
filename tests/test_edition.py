@@ -8,7 +8,7 @@ from conftest import MakeArticle, TopicEmbedder
 
 from crypto_news import edition
 from crypto_news.config import Settings
-from crypto_news.edition import Edition, export_edition, refresh
+from crypto_news.edition import Edition, export_edition, import_edition, refresh
 from crypto_news.models import ArticleAnalysis, Briefing, FeedStatus, RunReport
 from crypto_news.store import Store
 
@@ -58,6 +58,18 @@ def test_another_installation_shows_the_published_news(
     assert store.last_run() == edition_.report
     assert store.without_embedding() == []
     assert headlines == []
+
+
+def test_a_new_analysis_replaces_the_older_one(
+    store: Store, make_article: MakeArticle, headlines: list[Settings]
+) -> None:
+    edition_ = published(store, make_article)
+    read(store, serving(edition_.model_dump_json()))
+    edition_.articles[0].sentiment = "bearish"
+    read(store, serving(edition_.model_dump_json()))
+    assert [article.sentiment for article in store.articles()] == ["bearish"]
+    assert store.without_embedding() == []
+    assert import_edition(store, edition_, 14) == 0  # Unchanged ones are left alone.
 
 
 def test_the_published_file_has_no_text_from_the_publishers(

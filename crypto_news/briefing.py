@@ -52,7 +52,9 @@ async def write_briefing(stories: list[Story], model: Model | str) -> Briefing |
         used = [
             stories[n - 1].article for n in dict.fromkeys(topic.stories) if 0 < n <= len(stories)
         ]
-        links = [Link(title=a.title, url=a.url, source=a.source) for a in used]
+        links: dict[str, Link] = {}  # One for each source.
+        for a in used:
+            links.setdefault(a.source, Link(title=a.title, url=a.url, source=a.source))
         if links:
-            topics.append(Topic(title=topic.title, text=topic.text, links=links))
+            topics.append(Topic(title=topic.title, text=topic.text, links=[*links.values()]))
     return Briefing(overview=draft.overview, topics=topics) if topics else None

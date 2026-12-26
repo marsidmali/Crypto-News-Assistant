@@ -61,10 +61,13 @@ class ArticleAnalysis(BaseModel):
     )
     sentiment: Sentiment = Field(
         description=(
-            "What the news most likely means for the price of the coins involved. "
+            "What the news most likely means for the prices of the coins involved, or for the "
+            "crypto market if it is about no coin. "
             "bullish: it favours a rise, for example adoption, inflows, approvals or a rally. "
-            "bearish: it favours a fall, for example hacks, outages, rejections or selling. "
-            "neutral: it favours neither, for example routine updates or signs that cancel out."
+            "bearish: it favours a fall, for example hacks, thefts, leaks, outages, rejections or "
+            "selling, even if customers lost nothing. "
+            "neutral: only if it favours neither, for example routine updates, rankings or signs "
+            "that cancel out."
         )
     )
     coins: Annotated[list[str], AfterValidator(_clean_tickers)] = Field(
