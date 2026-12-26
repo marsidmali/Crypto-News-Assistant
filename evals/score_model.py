@@ -1,6 +1,6 @@
 """Scores a model's analysis on labelled articles.
 
-Usage: python evals/score_model.py ollama:gemma4:12b --require 10
+Usage: python evals/score_model.py ollama:gemma4:12b --require 17
 """
 
 import argparse

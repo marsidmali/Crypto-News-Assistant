@@ -4,9 +4,9 @@ name: Update news
 
 on:
   schedule:
-    # 9:07, 12:07, 15:07 and 18:07
-    - cron: "7 9-18/3 * * *"
-      timezone: Europe/Athens
+    # GitHub can skip a scheduled run, so there is one every half hour, in UTC. Only those that find
+    # the news outdated during the day in Athens update it: about every three hours.
+    - cron: "7,37 6-16 * * *"
   workflow_dispatch:
 
 concurrency:
@@ -15,8 +15,34 @@ concurrency:
 permissions:
   contents: write
 
+env:
+  NEWS_URL: https://github.com/${{ github.repository }}/releases/download/news/news.json
+
 jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      outdated: ${{ steps.age.outputs.outdated }}
+    steps:
+      - name: Is the news outdated?
+        id: age
+        run: |
+          finished=$(curl --silent --fail --location "$NEWS_URL" | jq --raw-output .report.finished_at || true)
+          minutes=$(( ($(date +%s) - $(date --date "${finished:-1970-01-01}" +%s)) / 60 ))
+          hour=$(TZ=Europe/Athens date +%-H)
+          echo "The published news is $minutes minutes old, and it is $hour o'clock in Athens"
+          outdated=false
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            outdated=true
+          elif [[ "$minutes" -ge 130 && "$hour" -ge 9 && "$hour" -le 18 ]]; then
+            outdated=true
+          fi
+          echo "outdated=$outdated" >> "$GITHUB_OUTPUT"
+
   publish:
+    needs: check
+    if: needs.check.outputs.outdated == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 120
     services:
@@ -29,7 +55,6 @@ jobs:
         options: --health-cmd "pg_isready -U postgres" --health-interval 3s --health-retries 20
     env:
       DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres
-      NEWS_URL: https://github.com/${{ github.repository }}/releases/download/news/news.json
       LLM_MODEL: ollama:gemma4:12b
       MAX_ANALYSES_PER_RUN: 30
       MAX_ANALYSIS_MINUTES: 60

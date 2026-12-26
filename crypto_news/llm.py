@@ -12,6 +12,9 @@ from pydantic_ai.models.openai import OpenAIChatModelSettings
 
 Result = TypeVar("Result", bound=BaseModel)
 
+# Ollama enforces the schema, but does not show it to the model.
+_SCHEMA_PROMPT = "Answer in JSON. Follow the descriptions in this schema:\n{schema}"
+
 
 def _is_error(response: ModelResponse) -> bool:
     """Some providers send their own error message as if it were the answer."""
@@ -33,9 +36,14 @@ async def run_structured(
         model = load_model(model)
     if model.system == "ollama" and model.profile.get("supports_json_schema_output"):
         # A local Ollama server can enforce the output schema. Other models return a tool call.
-        settings = OpenAIChatModelSettings(openai_reasoning_effort="none", max_tokens=1000)
+        settings = OpenAIChatModelSettings(
+            openai_reasoning_effort="none", max_tokens=1000, temperature=0
+        )
         native = await agent.run(
-            prompt, model=model, output_type=NativeOutput(output), model_settings=settings
+            prompt,
+            model=model,
+            output_type=NativeOutput(output, template=_SCHEMA_PROMPT),
+            model_settings=settings,
         )
         return native.output
     return (await agent.run(prompt, model=model, output_type=output)).output

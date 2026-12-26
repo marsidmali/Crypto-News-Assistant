@@ -103,5 +103,62 @@
     "body": "The tax office on Monday published an updated form for reporting digital assets. The new version combines two earlier forms and adds a field for the date of purchase. The rules on what must be reported and the tax rates have not changed. Taxpayers can use either the old or the new version for this year's return, and the old one will be withdrawn next year. The office also published a guide with worked examples and said it will hold four online question-and-answer sessions before the filing deadline.",
     "sentiment": "neutral",
     "coins": []
+  },
+  {
+    "name": "Exchange theft",
+    "title": "Large crypto exchange confirms theft of 80 million dollars through a software bug",
+    "body": "Norvane, one of the largest crypto exchanges in the United States, confirmed on Friday that thieves used a bug in its deposit system to steal company money. The exchange said customer funds are safe and the bug is fixed, and called the loss small. Analysts who follow the blockchain put it at more than 80 million dollars, which would be more than the company earned last quarter. The exchange is working with the police to recover the money.",
+    "sentiment": "bearish",
+    "coins": []
+  },
+  {
+    "name": "Price recovery",
+    "title": "Bitcoin climbs back above 50,000 dollars after gaining nine percent in a week",
+    "body": "Bitcoin rose above 50,000 dollars on Friday for the first time in a month, taking its gain for the week to almost nine percent. Large holders bought more than 80,000 coins during the week, according to data from the blockchain. Some traders now look at 56,500 dollars as the next level, although trading was thin because of the holidays.",
+    "sentiment": "bullish",
+    "coins": [
+      "BTC"
+    ]
+  },
+  {
+    "name": "Wallet leak",
+    "title": "Data leak at popular wallet service exposes the addresses of its users",
+    "body": "Linkport, a service that connects crypto wallets to websites, said that attackers copied a database with the e-mail and wallet addresses of about two million users. No keys were taken, but the company expects criminals to use the list for fake messages. Several projects told their users to disconnect their wallets until further notice.",
+    "sentiment": "bearish",
+    "coins": []
+  },
+  {
+    "name": "Exchange reserves",
+    "title": "XRP held on exchanges falls by 53 million as buyers return",
+    "body": "The amount of XRP held on the largest exchanges fell by almost 53 million in one day, the biggest drop in three weeks. Coins usually leave exchanges when their owners plan to keep them, which reduces the supply for sale. At the same time, buy orders exceeded sell orders for the first time in 21 days.",
+    "sentiment": "bullish",
+    "coins": [
+      "XRP"
+    ]
+  },
+  {
+    "name": "Bank trading",
+    "title": "National savings bank opens bitcoin trading to all of its clients",
+    "body": "The country's largest savings bank will let all of its clients buy and sell bitcoin in its app from Monday. Until now, only wealthy clients could do so. The bank has more than 100 million customers. It said demand during the trial had been far higher than expected.",
+    "sentiment": "bullish",
+    "coins": [
+      "BTC"
+    ]
+  },
+  {
+    "name": "Year review",
+    "title": "The year in Dogecoin: a fund, a new logo and many jokes",
+    "body": "Dogecoin had an eventful year. The first fund that holds the coin started trading in spring, but attracted little money. The community chose a new logo in summer, and a planned payment project was postponed twice. The price ends the year close to where it began.",
+    "sentiment": "neutral",
+    "coins": [
+      "DOGE"
+    ]
+  },
+  {
+    "name": "Wealth ranking",
+    "title": "Exchange founder overtakes the creator of Bitcoin in a ranking of crypto fortunes",
+    "body": "A business magazine published its yearly ranking of the largest fortunes in crypto. The founder of a large exchange takes first place, ahead of the unknown creator of Bitcoin. The magazine estimates the fortunes from company shares and known wallets, and says that the figures are rough.",
+    "sentiment": "neutral",
+    "coins": []
   }
 ]
