@@ -180,7 +180,7 @@ class Store:
     def migrate(self) -> list[str]:
         """Apply the migrations that this database does not have yet, and return their names."""
         applied = []
-        folder = files("crypto_news") / "migrations"
+        folder = files("crypto_news.storage") / "migrations"
         with psycopg.connect(self._url) as connection:
             connection.execute("SELECT pg_advisory_xact_lock(%s)", (_MIGRATION_LOCK,))
             connection.execute(

@@ -9,9 +9,9 @@ import json
 from datetime import UTC, datetime
 from pathlib import Path
 
-from crypto_news.analysis import analyse
 from crypto_news.config import bootstrap
 from crypto_news.models import FetchedArticle
+from crypto_news.news.analysis import analyse
 
 
 async def score(model: str) -> int:

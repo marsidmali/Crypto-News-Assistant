@@ -11,20 +11,13 @@ from uuid import UUID
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 
-from crypto_news.assistant import MAX_QUESTION_LENGTH, Answer, AssistantError
+from crypto_news.api.assistant import MAX_QUESTION_LENGTH, Answer, AssistantError
+from crypto_news.api.market import LOGO_SECONDS, History, Period, Quote
+from crypto_news.api.service import NewsService, QuestionLimitError
 from crypto_news.config import bootstrap
-from crypto_news.edition import BRIEFING_LIFETIME
-from crypto_news.market import LOGO_SECONDS, History, Period, Quote
-from crypto_news.models import (
-    Article,
-    Briefing,
-    RunReport,
-    Sentiment,
-    Story,
-    group_stories,
-)
-from crypto_news.service import NewsService, QuestionLimitError
-from crypto_news.store import DaySentiment, Filters, Overview, Store
+from crypto_news.models import Article, Briefing, RunReport, Sentiment, Story, group_stories
+from crypto_news.news.edition import BRIEFING_LIFETIME
+from crypto_news.storage.store import DaySentiment, Filters, Overview, Store
 
 
 class Health(BaseModel):

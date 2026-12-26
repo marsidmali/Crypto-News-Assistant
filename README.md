@@ -49,6 +49,15 @@ the analysed news.
 | API | FastAPI | Serves the news and the assistant |
 | Web app | Streamlit | Uses the API only |
 
+The code is in [`src/crypto_news`](src/crypto_news), with one folder for each part:
+
+| Folder | Content |
+|---|---|
+| `news` | Collecting, analysing and publishing the news |
+| `storage` | The database, its migrations and the search |
+| `api` | The JSON API, the assistant and the live prices |
+| `web` | The web app |
+
 ## Quick start
 
 With [Docker](https://docs.docker.com/get-docker/) installed:

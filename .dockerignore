@@ -4,5 +4,5 @@
 !README.md
 !streamlit_app.py
 !.streamlit/config.toml
-!crypto_news
+!src
 **/__pycache__

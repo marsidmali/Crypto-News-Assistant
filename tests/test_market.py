@@ -4,8 +4,8 @@ import httpx
 import pytest
 from conftest import binance
 
-from crypto_news import market
-from crypto_news.market import Market
+from crypto_news.api import market
+from crypto_news.api.market import Market
 
 
 def test_only_coins_are_listed_by_trading_volume() -> None:

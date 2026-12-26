@@ -9,15 +9,15 @@ import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from crypto_news.assistant import AssistantError
+from crypto_news.api.assistant import AssistantError
+from crypto_news.api.service import NewsService
 from crypto_news.config import Settings, bootstrap
-from crypto_news.edition import export_edition, refresh
-from crypto_news.feeds import fetch_all
 from crypto_news.models import FeedStatus
-from crypto_news.pipeline import NoNewsSourceError, ingest
-from crypto_news.search import LocalEmbedder
-from crypto_news.service import NewsService
-from crypto_news.store import Store
+from crypto_news.news.edition import export_edition, refresh
+from crypto_news.news.feeds import fetch_all
+from crypto_news.news.pipeline import NoNewsSourceError, ingest
+from crypto_news.storage.search import LocalEmbedder
+from crypto_news.storage.store import Store
 
 logger = logging.getLogger(__name__)
 
@@ -77,7 +77,7 @@ def _serve(service: str, host: str) -> bool:
     if service == "api":
         import uvicorn
 
-        uvicorn.run("crypto_news.api:app", host=host, port=int(port or 8000))
+        uvicorn.run("crypto_news.api.app:app", host=host, port=int(port or 8000))
     else:
         from streamlit.web.cli import main as streamlit
 

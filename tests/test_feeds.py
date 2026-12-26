@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 import httpx
 import pytest
 
-from crypto_news.feeds import canonical_url, fetch_all, html_to_text, parse_feed
+from crypto_news.news.feeds import canonical_url, fetch_all, html_to_text, parse_feed
 
 NOW = datetime(2026, 1, 10, 12, tzinfo=UTC)
 

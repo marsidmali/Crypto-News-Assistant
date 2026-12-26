@@ -12,7 +12,7 @@ from psycopg.conninfo import make_conninfo
 from pydantic_ai import models
 
 from crypto_news.models import FetchedArticle
-from crypto_news.store import Store
+from crypto_news.storage.store import Store
 
 models.ALLOW_MODEL_REQUESTS = False
 

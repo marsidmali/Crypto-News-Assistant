@@ -6,11 +6,11 @@ import httpx
 import pytest
 from conftest import MakeArticle, TopicEmbedder
 
-from crypto_news import edition
 from crypto_news.config import Settings
-from crypto_news.edition import Edition, export_edition, import_edition, refresh
 from crypto_news.models import ArticleAnalysis, Briefing, FeedStatus, RunReport
-from crypto_news.store import Store
+from crypto_news.news import edition
+from crypto_news.news.edition import Edition, export_edition, import_edition, refresh
+from crypto_news.storage.store import Store
 
 
 @pytest.fixture

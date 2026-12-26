@@ -19,8 +19,8 @@ from crypto_news.models import (
     RunReport,
     Story,
 )
-from crypto_news.pipeline import PARALLEL_ANALYSES, NoNewsSourceError, ingest
-from crypto_news.store import Store
+from crypto_news.news.pipeline import PARALLEL_ANALYSES, NoNewsSourceError, ingest
+from crypto_news.storage.store import Store
 
 
 def settings(**fields: object) -> Settings:

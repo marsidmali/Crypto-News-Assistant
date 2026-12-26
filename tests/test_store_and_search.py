@@ -8,8 +8,8 @@ from conftest import MakeArticle, TopicEmbedder
 from numpy.typing import NDArray
 
 from crypto_news.models import Article, ArticleAnalysis, group_stories
-from crypto_news.search import SearchEngine, embedding_text
-from crypto_news.store import Filters, Overview, Store
+from crypto_news.storage.search import SearchEngine, embedding_text
+from crypto_news.storage.store import Filters, Overview, Store
 
 
 def analysis(**fields: object) -> ArticleAnalysis:

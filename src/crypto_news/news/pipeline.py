@@ -6,10 +6,7 @@ import time
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 
-from crypto_news.analysis import analyse
-from crypto_news.briefing import write_briefing
 from crypto_news.config import Settings
-from crypto_news.feeds import fetch_all
 from crypto_news.models import (
     ArticleAnalysis,
     Briefing,
@@ -19,8 +16,11 @@ from crypto_news.models import (
     Story,
     group_stories,
 )
-from crypto_news.search import Embedder, LocalEmbedder, embedding_text
-from crypto_news.store import Filters, Store
+from crypto_news.news.analysis import analyse
+from crypto_news.news.briefing import write_briefing
+from crypto_news.news.feeds import fetch_all
+from crypto_news.storage.search import Embedder, LocalEmbedder, embedding_text
+from crypto_news.storage.store import Filters, Store
 
 logger = logging.getLogger(__name__)
 

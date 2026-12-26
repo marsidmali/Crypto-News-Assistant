@@ -47,7 +47,7 @@ jobs:
       - name: Live prices are available
         run: |
           uv run --no-sync python -c "
-          from crypto_news.market import TOP_COINS, Market
+          from crypto_news.api.market import TOP_COINS, Market
           market = Market()
           top = market.top()
           print(len(market.coins()), 'coins:', *(f'{q.symbol} {q.price} {q.change_percent:.2f}%' for q in top), sep='\n')
@@ -68,8 +68,8 @@ jobs:
           uv run --no-sync python -c "
           import asyncio, json
           from crypto_news.config import bootstrap
-          from crypto_news.service import NewsService
-          from crypto_news.store import Store
+          from crypto_news.api.service import NewsService
+          from crypto_news.storage.store import Store
 
           QUESTIONS = (
               'What is the price of Bitcoin right now?',

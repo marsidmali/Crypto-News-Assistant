@@ -5,8 +5,9 @@ on:
   push:
     paths:
       - .github/workflows/quality.yml
-      - crypto_news/analysis.py
-      - crypto_news/models.py
+      - src/crypto_news/news/analysis.py
+      - src/crypto_news/llm.py
+      - src/crypto_news/models.py
       - evals/**
       - scripts/start_ollama.sh
       - uv.lock

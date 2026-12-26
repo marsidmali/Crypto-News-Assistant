@@ -9,7 +9,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from crypto_news.models import Article
-from crypto_news.store import Filters, Store
+from crypto_news.storage.store import Filters, Store
 
 if TYPE_CHECKING:
     from fastembed import TextEmbedding
