@@ -18,6 +18,8 @@ from crypto_news.signals.evaluation import (
 from crypto_news.signals.experiment import build_table
 from crypto_news.signals.features import INDICATORS, build_inputs, indicators, outcomes
 from crypto_news.signals.models import usual
+from crypto_news.signals.rules import RULES
+from crypto_news.signals.strategies import follow_gains
 
 
 def make_candles(count: int, seed: int = 1, start: str = "2019-01-01") -> pd.DataFrame:
@@ -96,7 +98,7 @@ def test_outcome_is_what_the_price_reached_first(
 ) -> None:
     table = shaped(moves)
     row = outcomes(table, 3).iloc[-4]
-    assert (row["result"], row["bars"]) == (result, bars)
+    assert (row["result"], row["long_bars"], row["short_bars"]) == (result, bars, bars)
     gain = row["distance"] * result if result else 0.001
     assert row["long"] == pytest.approx(gain)
     assert row["short"] == pytest.approx(-gain)
@@ -105,6 +107,38 @@ def test_outcome_is_what_the_price_reached_first(
 def test_long_and_short_lose_when_one_candle_reaches_both_prices() -> None:
     row = outcomes(shaped([(1.5, 0.5, 1.0)] * 3), 3).iloc[-4]
     assert row["long"] == row["short"] == -row["distance"]
+
+
+def test_a_target_twice_as_far_as_the_stop_is_reached_later() -> None:
+    table = make_candles(200)
+    distance = outcomes(table, 3)["distance"].iloc[-1]
+    row = outcomes(
+        shaped([(1 + 1.2 * distance, 1, 1), (1 + 2.2 * distance, 1, 1), (1, 1, 1)]), 3, 2
+    )
+    assert row["result"].iloc[-4] == 1
+    assert row["long"].iloc[-4] == pytest.approx(2 * distance)
+    assert (row["long_bars"].iloc[-4], row["short_bars"].iloc[-4]) == (2, 1)
+    assert row["short"].iloc[-4] == pytest.approx(-distance)
+
+
+def test_a_kept_position_pays_when_it_changes() -> None:
+    times = pd.date_range("2024-01-01", periods=4, freq="4h", tz="UTC")
+    candles = {"BTC": pd.DataFrame({"close": [100.0, 110.0, 99.0, 99.0]}, index=times)}
+    table = pd.DataFrame({"time": times, "coin": "BTC"})
+    gains = 10 * follow_gains(candles, table, pd.Series([1, -1, -1, 0]))
+    assert list(gains) == pytest.approx([0.1 - COST / 2, 0.1 - COST, 0, -COST / 2])
+
+
+def test_rules_follow_a_rising_and_a_falling_price() -> None:
+    steps = np.where(np.arange(600) < 400, 0.004, -0.004)
+    table = make_candles(600)
+    table["close"] = 100 * np.exp(np.cumsum(steps))
+    table["high"], table["low"] = table["close"] * 1.001, table["close"] * 0.999
+    rows = indicators(table)
+    for name in ("trend", "momentum", "breakout", "agreement"):
+        side = RULES[name](rows)
+        assert (side.iloc[350], side.iloc[599]) == (1, -1), name
+    assert (RULES["reversal"](rows).iloc[350], RULES["reversal"](rows).iloc[599]) == (-1, 1)
 
 
 def test_outcomes_are_unknown_until_the_time_is_over(candles: dict[str, pd.DataFrame]) -> None:
@@ -152,7 +186,8 @@ def test_a_coin_has_one_open_trade_at_a_time() -> None:
             "time": times,
             "coin": "BTC",
             "result": [1, 1, -1, np.nan],
-            "bars": [2, 1, 1, np.nan],
+            "long_bars": [2, 1, 1, np.nan],
+            "short_bars": [1, 1, 1, np.nan],
             "long": [0.05, 0.05, -0.05, np.nan],
             "short": [-0.05, -0.05, 0.05, np.nan],
         }
@@ -188,7 +223,7 @@ def test_holding_earns_the_next_change_of_the_coins_owned_at_the_time() -> None:
 def test_a_model_that_never_trades_earns_nothing() -> None:
     times = pd.date_range("2024-01-01", periods=2, freq="4h", tz="UTC")
     predictions = pd.DataFrame(
-        {"time": times, "coin": "BTC", "result": 1, "bars": 1, "long": 0.1, "short": -0.1}
+        {"time": times, "coin": "BTC", "result": 1, "long": 0.1, "short": -0.1}
     )
     trades = run_trades(predictions, pd.Series([0, 0]))
     figures = judge(trade_gains(trades, 20), pd.period_range("2024-01", "2024-02", freq="M"))

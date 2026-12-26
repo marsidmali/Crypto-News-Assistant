@@ -82,10 +82,10 @@ COINS = [
 ]
 
 
-def fetch_candles(client: httpx.Client, coin: str) -> pd.DataFrame:
+def fetch_candles(client: httpx.Client, coin: str, since: pd.Timestamp = START) -> pd.DataFrame:
     """All finished candles, indexed by the time they closed. Empty if there are none."""
     rows: list[list[float]] = []
-    start = int(START.timestamp() * 1000)
+    start = int(since.timestamp() * 1000)
     while True:
         parameters: dict[str, str | int] = {
             "symbol": f"{coin}USDT",

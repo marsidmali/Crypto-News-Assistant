@@ -1,0 +1,72 @@
+name: Draft
+
+on:
+  push:
+    branches: [signals]
+    paths: [".github/workflows/draft.yml"]
+
+permissions:
+  contents: write
+  actions: read
+
+env:
+  RUN: "51956432684"
+  KRONOS: 67b630e67f6a18c9e9be918d9b4337c960db1e9a
+
+jobs:
+  forecast:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    strategy:
+      matrix:
+        days: [1, 3, 7]
+        part: [0, 1, 2, 3]
+        model: [kronos]
+        include:
+          - { model: chronos, days: 1, part: "0 1 2 3" }
+          - { model: chronos, days: 3, part: "0 1 2 3" }
+          - { model: chronos, days: 7, part: "0 1 2 3" }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          { name: history, path: data, run-id: "${{ env.RUN }}", github-token: "${{ github.token }}" }
+      - run: |
+          uv sync --locked --no-dev --group signals
+          uv pip install chronos-forecasting einops safetensors huggingface_hub tqdm
+          git clone -q https://github.com/shiyu-coder/Kronos.git ../kronos && git -C ../kronos checkout -q "$KRONOS"
+          uv pip list | grep -iE "^(torch|chronos|transformers|pandas|huggingface)"
+      - run: |
+          for part in ${{ matrix.part }}; do
+            time PYTHONPATH=../kronos uv run --no-sync python -m crypto_news.signals.strategies forecast data --model ${{ matrix.model }} --days ${{ matrix.days }} --part $part
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: "forecasts-${{ matrix.model }}-${{ matrix.days }}-${{ strategy.job-index }}"
+          path: data/forecasts
+
+  show:
+    needs: forecast
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          { name: history, path: data, run-id: "${{ env.RUN }}", github-token: "${{ github.token }}" }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          { pattern: predictions-*, path: data/predictions, merge-multiple: true, run-id: "${{ env.RUN }}", github-token: "${{ github.token }}" }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { pattern: forecasts-*, path: data/forecasts, merge-multiple: true }
+      - run: uv run --locked --no-dev python -m crypto_news.signals.strategies show data > notes.txt 2>&1 || true
+      - run: |
+          git config user.name "github-actions" && git config user.email "actions@users.noreply.github.com"
+          ls data/forecasts >> notes.txt
+          git checkout -b result
+          git add -f notes.txt
+          git commit -qm "Result"
+          git push -f origin HEAD:signals-result

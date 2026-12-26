@@ -44,10 +44,13 @@ MODELS: dict[str, tuple[models.Model, list[str]]] = {
 }
 
 
-def build_table(candles: Mapping[str, pd.DataFrame], mood: pd.Series, horizon: int) -> pd.DataFrame:
+def build_table(
+    candles: Mapping[str, pd.DataFrame], mood: pd.Series, horizon: int, reward: float = 1
+) -> pd.DataFrame:
     """One row for each coin and time, with the inputs and what happened afterwards."""
     results = pd.concat(
-        {coin: outcomes(table, horizon) for coin, table in candles.items()}, names=["coin", "time"]
+        {coin: outcomes(table, horizon, reward) for coin, table in candles.items()},
+        names=["coin", "time"],
     )
     return build_inputs(candles, mood).merge(
         results.reset_index(), on=["coin", "time"], how="left", validate="one_to_one"

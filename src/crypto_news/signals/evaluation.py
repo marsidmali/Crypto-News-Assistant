@@ -13,6 +13,7 @@ RETRAIN_MONTHS = 6
 HALF_LIFE = pd.Timedelta(days=2 * 365)
 # Buying and selling with fees and a slightly worse price, as a part of the traded amount.
 COST = 0.0025
+OUTCOMES = ["result", "long", "long_bars", "short", "short_bars"]
 
 
 def predict_forward(
@@ -31,7 +32,7 @@ def predict_forward(
         age = start - known.loc[known["time"] < start - gap, "time"]
         weights = 0.5 ** (age / HALF_LIFE)
         chances = model(rows, weights, start, inputs)
-        columns = ["time", "coin", "distance", "result", "bars", "long", "short"]
+        columns = ["time", "coin", "distance", *OUTCOMES]
         parts.append(rows.loc[rows["time"] >= start, columns].join(chances))
     return pd.concat(parts)
 
@@ -53,8 +54,9 @@ def run_trades(predictions: pd.DataFrame, side: pd.Series) -> pd.DataFrame:
         for row in group.itertuples():
             if row.time < free:
                 continue
-            free = row.time + CANDLE * row.bars
-            trades.append((free, coin, row.side, (row.long if row.side > 0 else row.short) - COST))
+            long = row.side > 0
+            free = row.time + CANDLE * (row.long_bars if long else row.short_bars)
+            trades.append((free, coin, row.side, (row.long if long else row.short) - COST))
     table = pd.DataFrame(trades, columns=["time", "coin", "side", "gain"])
     return table.astype({"time": "datetime64[us, UTC]", "gain": float}).sort_values("time")
 

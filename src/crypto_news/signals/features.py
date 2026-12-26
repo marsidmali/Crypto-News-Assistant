@@ -81,46 +81,55 @@ def indicators(candles: pd.DataFrame) -> pd.DataFrame:
     )
 
 
-def outcomes(candles: pd.DataFrame, horizon: int) -> pd.DataFrame:
+def _first(touched: NDArray[np.bool_]) -> NDArray[np.int64]:
+    """The first candle that touched the price, or the number of candles if none did."""
+    first: NDArray[np.int64] = touched.argmax(axis=1)
+    return np.where(touched.any(axis=1), first, touched.shape[1])
+
+
+def outcomes(candles: pd.DataFrame, horizon: int, reward: float = 1) -> pd.DataFrame:
     """What a trade opened after each candle would have brought within `horizon` candles.
 
-    The target and the stop are equally far away: as far as the price usually moves in that time.
-    `result` is 1 if the upper one was reached first, -1 for the lower one and 0 for neither. If one
-    candle touches both, nobody knows which came first, so both a long and a short trade lose.
+    The stop is as far away as the price usually moves in that time, and the target is `reward`
+    times as far. `long` and `short` are the gains, and `long_bars` and `short_bars` say after how
+    many candles they were known. If one candle touches both the target and the stop, nobody knows
+    which came first, so the trade counts as lost.
+
+    `result` is what the models learn: 1 if the price first rose by the distance of the stop, -1 if
+    it first fell by it, and 0 for neither.
     """
-    size = len(candles)
-    values = {name: candles[name].to_numpy() for name in ("open", "high", "low", "close")}
     move = candles["close"].pct_change().rolling(30 * DAY).std() * np.sqrt(horizon)
     move = move.clip(upper=MAX_DISTANCE)
-    table = pd.DataFrame(
-        {"distance": move, "result": np.nan, "bars": np.nan, "long": np.nan, "short": np.nan},
-        index=candles.index,
-    )
-    count = size - horizon
+    columns = ["result", "long", "long_bars", "short", "short_bars"]
+    table = pd.DataFrame({"distance": move, **dict.fromkeys(columns, np.nan)}, index=candles.index)
+    count = len(candles) - horizon
     if count <= 0:
         return table
-    entry = values["open"][1 : count + 1]
+    entry = candles["open"].to_numpy()[1 : count + 1]
     distance = move.to_numpy()[:count]
-    upper, lower = entry * (1 + distance), entry * (1 - distance)
+    highs = sliding_window_view(candles["high"].to_numpy()[1:], horizon)[:count]
+    lows = sliding_window_view(candles["low"].to_numpy()[1:], horizon)[:count]
+    last = candles["close"].to_numpy()[horizon : horizon + count] / entry - 1
 
-    def first(touched: NDArray[np.bool_]) -> NDArray[np.int64]:
-        """The candle that touched the price first, or `horizon` if none did."""
-        return np.where(touched.any(axis=1), touched.argmax(axis=1), horizon)
+    def rises(by: NDArray[np.float64]) -> NDArray[np.int64]:
+        return _first(highs >= (entry * (1 + by))[:, None])
 
-    highs = sliding_window_view(values["high"][1:], horizon)[:count]
-    lows = sliding_window_view(values["low"][1:], horizon)[:count]
-    up, down = first(highs >= upper[:, None]), first(lows <= lower[:, None])
-    last = values["close"][horizon : horizon + count] / entry - 1
+    def falls(by: NDArray[np.float64]) -> NDArray[np.int64]:
+        return _first(lows <= (entry * (1 - by))[:, None])
 
-    both = (up == down) & (up < horizon)
-    result = np.where(up < down, 1, np.where(down < up, -1, 0))
-    gain = np.where(up < down, distance, np.where(down < up, -distance, last))
+    def trade(
+        target: NDArray[np.int64], stop: NDArray[np.int64], otherwise: NDArray[np.float64]
+    ) -> tuple[NDArray[np.float64], NDArray[np.int64]]:
+        lost, won = (stop <= target) & (stop < horizon), target < stop
+        gain = np.where(lost, -distance, np.where(won, reward * distance, otherwise))
+        return gain, np.minimum(np.minimum(target, stop) + 1, horizon)
+
+    up, down = rises(distance), falls(distance)
+    long, long_bars = trade(rises(reward * distance), down, last)
+    short, short_bars = trade(falls(reward * distance), up, -last)
+    values = np.column_stack([np.sign(down - up), long, long_bars, short, short_bars])
     known = ~np.isnan(distance)
-    rows = table.index[:count][known]
-    table.loc[rows, "result"] = result[known]
-    table.loc[rows, "bars"] = np.minimum(np.minimum(up, down) + 1, horizon)[known]
-    table.loc[rows, "long"] = np.where(both, -distance, gain)[known]
-    table.loc[rows, "short"] = np.where(both, -distance, -gain)[known]
+    table.loc[table.index[:count][known], columns] = values[known]
     return table
 
 
@@ -152,5 +161,6 @@ def build_inputs(candles: Mapping[str, pd.DataFrame], mood: pd.Series) -> pd.Dat
         part["hour"], part["weekday"] = part.index.hour, part.index.day_of_week
         part = part.join(daily.reindex(part.index, method="ffill"))
         part.insert(0, "coin", coin)
+        part["place"] = place[coin].reindex(part.index)
         parts.append(part)
     return pd.concat(parts).rename_axis("time").reset_index().sort_values(["time", "coin"])

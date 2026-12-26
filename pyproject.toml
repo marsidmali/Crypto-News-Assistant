@@ -76,5 +76,5 @@ strict = true
 files = ["src", "streamlit_app.py"]
 
 [[tool.mypy.overrides]]
-module = ["catboost.*", "feedparser.*", "pandas.*", "sklearn.*", "torch.*"]
+module = ["catboost.*", "chronos.*", "feedparser.*", "model.*", "pandas.*", "sklearn.*", "torch.*"]
 ignore_missing_imports = true
