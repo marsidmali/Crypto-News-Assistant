@@ -30,6 +30,19 @@ jobs:
       - run: uv run mypy
       - run: uv run pytest
 
+  signals:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: The models find a real pattern, and nothing in pure chance
+        shell: bash  # Also fails if only the first part of a pipe does.
+        run: uv run --locked --group signals pytest -rA tests/test_signal_models.py | tee result.txt
+      - name: Show the numbers
+        if: always()
+        run: grep -E "% better|per trade" result.txt | sed 's/^/::notice::/'
+
   docker:
     runs-on: ubuntu-latest
     timeout-minutes: 15
