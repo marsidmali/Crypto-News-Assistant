@@ -31,6 +31,22 @@ dev = [
     "pytest>=9.2",
     "ruff>=0.17",
 ]
+signals = [
+    "catboost>=1.2.10",
+    "ipykernel>=7.4",
+    "matplotlib>=3.11",
+    "nbconvert>=7.18",
+    "scikit-learn>=1.8",
+    "torch>=2.6",
+]
+
+[tool.uv.sources]
+torch = { index = "pytorch-cpu" }
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
 
 [build-system]
 requires = ["hatchling"]
@@ -60,5 +76,5 @@ strict = true
 files = ["src", "streamlit_app.py"]
 
 [[tool.mypy.overrides]]
-module = ["feedparser.*", "pandas.*"]
+module = ["catboost.*", "feedparser.*", "pandas.*", "sklearn.*", "torch.*"]
 ignore_missing_imports = true
