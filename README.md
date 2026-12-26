@@ -111,7 +111,7 @@ until it answers with 200. This starts all of them.
 
 The app then keeps itself up to date from the published file. [`update-news.yml`](.github/workflows/update-news.yml)
 publishes it, and works in a fork too: set `NEWS_URL` to the fork's release. To collect on your own server
-instead, run `crypto-news ingest --every 1440`.
+instead, run `crypto-news ingest --every 30`.
 
 On a single server, `docker compose up -d` with the `.env` file runs everything.
 
@@ -148,7 +148,7 @@ uv run crypto-news ask "Any ETF news?"
 | Update news | Collects, analyses and publishes the news every half hour |
 | CI | Linting, types, tests, and that a fresh clone starts and shows real news |
 | Integration | The whole pipeline with real feeds, the real model and a real database |
-| Analysis quality | The model must judge at least 10 of 12 labelled articles correctly |
+| Analysis quality | The model must judge at least 17 of 19 labelled articles correctly |
 
 ## Disclaimer
 

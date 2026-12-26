@@ -101,7 +101,7 @@ class FetchedArticle(Article):
     """An article fresh from a feed.
 
     `body` can hold the publisher's full text. It is only used in memory for analysis and never
-    stored, because the database is published and the text is the publisher's.
+    stored, because the text belongs to the publisher.
     """
 
     body: str = ""

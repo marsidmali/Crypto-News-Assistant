@@ -23,8 +23,8 @@ _COLUMNS: LiteralString = (
 _MIGRATION_LOCK = 7_203_115
 CONVERSATION_LIFETIME = timedelta(days=1)
 
-# Cosine similarities, measured on a day of real news. A match in meaning must stand out from the
-# typical article, because every query is somewhat similar to every article.
+# Cosine similarities. A match in meaning must stand out from the typical article, because every
+# query is somewhat similar to every article.
 _MIN_SIMILARITY = 0.53
 _MIN_ABOVE_TYPICAL = 0.11
 _MAX_BELOW_BEST = 0.08
