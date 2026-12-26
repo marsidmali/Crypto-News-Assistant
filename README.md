@@ -57,6 +57,15 @@ The code is in [`src/crypto_news`](src/crypto_news), with one folder for each pa
 | `storage` | The database, its migrations and the search |
 | `api` | The JSON API, the assistant and the live prices |
 | `web` | The web app |
+| `signals` | An experiment on predicting prices, not used by the app |
+
+## Experiment: can a model predict the next move?
+
+[This notebook](notebooks/signals.ipynb) compares logistic regression, CatBoost, an LSTM and a
+combination on 60 coins since 2017, always on time that the models have never seen, and after costs.
+The result is a clear no: with prices, indicators and the Fear & Greed Index alone, no model knew the
+direction reliably or earned more than simply holding the coins. That is why the app shows no trading
+signals.
 
 ## Quick start
 
@@ -158,6 +167,7 @@ uv run crypto-news ask "Any ETF news?"
 | CI | Linting, types, tests, and that a fresh clone starts and shows real news |
 | Integration | The whole pipeline with real feeds, the real model and a real database |
 | Analysis quality | The model must judge at least 17 of 19 labelled articles correctly |
+| Signals experiment | Downloads the prices, trains all models and fills in the notebook. Started by hand |
 
 ## Disclaimer
 
