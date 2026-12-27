@@ -4,9 +4,9 @@ name: Update news
 
 on:
   schedule:
-    # Every half hour from 9:07 to 18:37 in Athens. These times are in UTC and cover summer and
-    # winter, so the first job skips the runs outside of the day.
-    - cron: "7,37 6-16 * * *"
+    # Every half hour. GitHub can delay or skip these runs, so an external scheduler may start the
+    # workflow too. The first job then skips the scheduled run if the news was just updated.
+    - cron: "7,37 * * * *"
   workflow_dispatch:
     inputs:
       fresh:
@@ -30,17 +30,14 @@ jobs:
     outputs:
       outdated: ${{ steps.age.outputs.outdated }}
     steps:
-      - name: Is it day, and was there no update just now?
+      - name: Was there no update just now?
         id: age
         run: |
           finished=$(curl --silent --fail --location "$NEWS_URL" | jq --raw-output .report.finished_at || true)
           minutes=$(( ($(date +%s) - $(date --date "${finished:-1970-01-01}" +%s)) / 60 ))
-          hour=$(TZ=Europe/Athens date +%-H)
-          echo "The published news is $minutes minutes old, and it is $hour o'clock in Athens"
+          echo "The published news is $minutes minutes old"
           outdated=false
-          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
-            outdated=true
-          elif [[ "$minutes" -ge 15 && "$hour" -ge 9 && "$hour" -le 18 ]]; then
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch || "$minutes" -ge 15 ]]; then
             outdated=true
           fi
           echo "outdated=$outdated" >> "$GITHUB_OUTPUT"
@@ -63,7 +60,7 @@ jobs:
       LLM_MODEL: ollama:gemma4:12b
       # Short runs publish early, and lose little if a machine fails. Later runs catch up.
       MAX_ANALYSES_PER_RUN: 25
-      MAX_ANALYSIS_MINUTES: 30
+      MAX_ANALYSIS_MINUTES: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
@@ -88,5 +85,5 @@ jobs:
           uv run --no-sync crypto-news export news.json
           gh release view news >/dev/null 2>&1 ||
             gh release create news --prerelease --title "Latest news" \
-              --notes "The analysed news of the last days, updated every half hour during the day in Athens."
+              --notes "The analysed news of the last days, updated every half hour."
           gh release upload news news.json --clobber

@@ -18,7 +18,7 @@ models with [Ollama](https://ollama.com), using **Gemma 4 12B** by default.
 - **Live prices** of the most traded coins in a moving strip, and a lookup for hundreds of others. Each has
   an interactive chart, from 24 hours to a year.
 - **JSON API** with interactive documentation.
-- **Updates every half hour** during the day, which keep working when a source is down.
+- **Updates every half hour**, day and night, which keep working when a source is down.
 
 ## Architecture
 
@@ -33,9 +33,8 @@ flowchart LR
     api <--> ui[Streamlit]
 ```
 
-Every half hour from 9:00 to 19:00 Greek time, a job collects the news, analyses it and publishes the result as
-one file. Every running copy of the app reads that file by itself, so none of them needs a model or a key to show
-the analysed news.
+Every half hour, a job collects the news, analyses it and publishes the result as one file. Every running copy
+of the app reads that file by itself, so none of them needs a model or a key to show the analysed news.
 
 | Component | Technology | Role |
 |---|---|---|
