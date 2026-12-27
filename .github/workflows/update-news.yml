@@ -60,7 +60,7 @@ jobs:
       LLM_MODEL: ollama:gemma4:12b
       # Short runs publish early, and lose little if a machine fails. Later runs catch up.
       MAX_ANALYSES_PER_RUN: 25
-      MAX_ANALYSIS_MINUTES: 20
+      MAX_ANALYSIS_MINUTES: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2

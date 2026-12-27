@@ -48,6 +48,8 @@ services:
     restart: unless-stopped
     environment:
       OLLAMA_CONTEXT_LENGTH: 8192
+      # Ollama would keep up to 8 GB of earlier prompts in memory.
+      LLAMA_ARG_CACHE_RAM: 0
     volumes:
       - ollama:/root/.ollama
     healthcheck:

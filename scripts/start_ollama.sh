@@ -18,7 +18,8 @@ tar --extract --zstd --file "$archive" --directory "$folder" \
   --exclude='*cuda*' --exclude='*vulkan*' --exclude='*mlx*'
 rm "$archive"
 
-OLLAMA_CONTEXT_LENGTH=8192 nohup "$folder/bin/ollama" serve >"$folder/server.log" 2>&1 &
+# Ollama would keep up to 8 GB of earlier prompts in memory, more than the machine has left.
+LLAMA_ARG_CACHE_RAM=0 OLLAMA_CONTEXT_LENGTH=8192 nohup "$folder/bin/ollama" serve >"$folder/server.log" 2>&1 &
 curl --fail --silent --show-error --retry 30 --retry-delay 1 --retry-connrefused \
   http://localhost:11434/api/version
 echo
