@@ -33,6 +33,8 @@ BACKUP_AFTER_SECONDS = 20
 
 _LINK = re.compile(r"!*\[([^\]]*)\]\([^)]*\)")
 _CITATION = re.compile(r" ?\[(\d+(?:\s*,\s*\d+)*)\]")
+# The start of a line, a bracket or bold text, where a space would break the formatting.
+_OPENING = re.compile(r"(?:^|[\s(])[*_]*$")
 # Some models write a citation as they were trained to, such as 【3†L1-L5】.
 _OTHER_CITATION = re.compile(r"【(\d+)[^】]*】")
 _OTHER_NOTE = re.compile(r"\s*【[^】]*】")
@@ -246,7 +248,9 @@ def _build_answer(text: str, articles: list[Article]) -> Answer:
         numbers = [int(n) for n in match[1].split(",")]
         valid = [n for n in numbers if 1 <= n <= len(articles)]
         cited.update(valid)
-        return "".join(f" [{n}]" for n in valid)
+        citations = "".join(f" [{n}]" for n in valid)
+        opens = _OPENING.search(match.string, 0, match.start())
+        return citations.lstrip() if opens and match[0].startswith("[") else citations
 
     def unlink(match: re.Match[str]) -> str:
         return f"[{match[1]}]" if match[1].isdecimal() else match[1]

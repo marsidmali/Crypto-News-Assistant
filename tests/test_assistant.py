@@ -82,6 +82,26 @@ def test_other_ways_of_citing_are_understood(store: Store, make_article: MakeArt
     )
 
 
+@pytest.mark.parametrize(
+    ("written", "shown"),
+    [
+        ("1. **[1]** *Rally*", "1. **[1]** *Rally*"),
+        ("**[1] Rally** and more", "**[1] Rally** and more"),
+        ("It went **up**[1]", "It went **up** [1]"),
+        ("It went up ([1])", "It went up ([1])"),
+    ],
+)
+def test_citations_keep_the_formatting_around_them(
+    store: Store, make_article: MakeArticle, written: str, shown: str
+) -> None:
+    store.add([make_article("a", "Bitcoin rallies")])
+    model = scripted(searches("bitcoin"), says(written))
+    answer = asyncio.run(
+        ask("What happened?", SearchEngine(store, None), MARKET, model, Conversation())
+    )
+    assert answer.text == shown
+
+
 def test_an_answer_without_citations_is_sent_back_once(
     store: Store, make_article: MakeArticle
 ) -> None:

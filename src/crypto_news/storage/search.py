@@ -46,6 +46,10 @@ class SearchEngine:
         self.store = store
         self._embedder = embedder
 
+    def prepare(self) -> None:
+        """Load the embedding model now, so that the first search does not wait for it."""
+        self._embed("ready")
+
     def _embed(self, query: str) -> NDArray[np.float32] | None:
         if self._embedder is None:
             return None

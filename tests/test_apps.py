@@ -89,6 +89,23 @@ def test_api_lists_and_searches_articles() -> None:
         assert client.get("/articles", params={"limit": 0}).status_code == 422
 
 
+def test_api_loads_the_search_model_before_the_first_search(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    loaded = Event()
+
+    class Embedder:
+        def embed(self, texts: list[str]) -> None:
+            loaded.set()
+            raise OSError("no network")  # The API works without the model too.
+
+    monkeypatch.setenv("EMBEDDINGS_ENABLED", "true")
+    monkeypatch.setattr("crypto_news.api.service.LocalEmbedder", Embedder)
+    with TestClient(app) as client:
+        assert loaded.wait(10)
+        assert client.get("/articles", params={"q": "ethereum"}).json()[0]["id"] == "b"
+
+
 def test_api_serves_the_market() -> None:
     with TestClient(app) as client:
         assert [quote["symbol"] for quote in client.get("/market").json()] == [*PRICES]

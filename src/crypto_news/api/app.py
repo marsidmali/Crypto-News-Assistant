@@ -46,10 +46,12 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
     with Store(settings.database_url) as store:
         store.migrate()
         service = app.state.service = NewsService(settings, store)
-        refreshing = asyncio.create_task(service.keep_fresh()) if settings.auto_refresh else None
+        tasks = [asyncio.create_task(asyncio.to_thread(service.engine.prepare))]
+        if settings.auto_refresh:
+            tasks.append(asyncio.create_task(service.keep_fresh()))
         yield
-        if refreshing:
-            refreshing.cancel()
+        for task in tasks:
+            task.cancel()
 
 
 app = FastAPI(title="Crypto News Assistant", version="2.0.0", lifespan=_lifespan)
