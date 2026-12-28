@@ -5,11 +5,14 @@ from importlib.resources import as_file, files
 # Altair fails if another visitor's thread is still importing pandas, so import it up front.
 import pandas  # noqa: F401
 import streamlit as st
+from streamlit.delta_generator import DeltaGenerator
 
+from crypto_news.models import RunReport
 from crypto_news.web.charts import show_charts
 from crypto_news.web.chat import show_chat
 from crypto_news.web.client import ApiClient, ApiError, get_client
 from crypto_news.web.formatting import age
+from crypto_news.web.frame import TITLE, show_footer, show_header
 from crypto_news.web.news import SENTIMENTS, show_briefing, show_numbers, show_problems, show_story
 from crypto_news.web.prices import show_market
 
@@ -19,21 +22,27 @@ MAX_LISTED = 200
 
 
 def page() -> None:
-    st.set_page_config(page_title="Crypto News Assistant", page_icon="📈", layout="wide")
+    st.set_page_config(page_title=TITLE, page_icon="📈", layout="wide")
     with as_file(files("crypto_news.web") / "static" / "style.css") as style:
         st.html(style)
-    st.title("Crypto News Assistant")
+    header = show_header()
     try:
         with st.spinner("Loading the news…"):
-            _page(get_client())
+            _page(get_client(), header)
     except ApiError as error:
         st.error(str(error))
+    show_footer()
 
 
-def _page(client: ApiClient) -> None:
+def _page(client: ApiClient, header: DeltaGenerator) -> None:
     health = client.health()
-    show_market(client)
     report = health.last_run
+    if report:
+        header.caption(
+            f"News from {len(report.feeds)} sources, updated {age(report.finished_at)}",
+            text_alignment="center",
+        )
+    show_market(client)
     if not report:
         st.info("The first news is being collected. Reload the page in a minute.")
         return
@@ -47,12 +56,32 @@ def _page(client: ApiClient) -> None:
             show_chat(client, health.questions_enabled)
     else:
         show_chat(client, health.questions_enabled)
-    st.caption(f"News updated {age(report.finished_at)}")
     show_numbers(client.overview(hours=24), client.stories(hours=24, limit=1).total, report)
+    show_news(client, report)
 
-    row = st.columns([3, 1, 1, 1, 1])
+
+@st.fragment
+def show_news(client: ApiClient, report: RunReport) -> None:
+    """What the search and the filters find. They update only this part of the page."""
+    try:
+        _news(client, report)
+    except ApiError as error:
+        st.error(str(error))
+
+
+def _show_more() -> None:
+    st.session_state.shown += PAGE_SIZE
+
+
+def _news(client: ApiClient, report: RunReport) -> None:
+    row = st.container(key="filters").columns([3, 1, 1, 1, 1])
     query = row[0].text_input(
-        "Search", placeholder="A topic, coin or event", max_chars=200, icon=":material/search:"
+        "Search",
+        type="search",
+        placeholder="A topic, coin or event",
+        max_chars=200,
+        icon=":material/search:",
+        live="300ms",
     )
     hours = 24 * PERIODS[row[1].selectbox("Period", PERIODS, index=1)]
     period = client.overview(hours=hours)
@@ -77,6 +106,5 @@ def _page(client: ApiClient) -> None:
         traded = {coin.symbol for coin in client.market_coins()}
         for story in found.stories:
             show_story(story, traded)
-        if shown < min(found.total, MAX_LISTED) and st.button("Show more"):
-            st.session_state.shown += PAGE_SIZE
-            st.rerun()
+        if shown < min(found.total, MAX_LISTED):
+            st.button("Show more", on_click=_show_more)

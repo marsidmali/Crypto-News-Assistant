@@ -3,7 +3,6 @@
 from collections.abc import Sequence
 from html import escape
 from importlib.resources import files
-from urllib.parse import quote as percent_encode
 
 import altair as alt
 import streamlit as st
@@ -11,7 +10,7 @@ from streamlit.components.v2.types import ComponentRenderer
 
 from crypto_news.api.market import History, Period, Quote, format_price, format_volume
 from crypto_news.web.client import ApiClient, ApiError
-from crypto_news.web.formatting import BEARISH_COLOR, BULLISH_COLOR, LABEL_COLOR, icon
+from crypto_news.web.formatting import BEARISH_COLOR, BULLISH_COLOR, LABEL_COLOR, icon, svg_address
 
 # The period, and how to write its times below the chart and next to a price.
 CHART_PERIODS: dict[str, tuple[Period, str, str]] = {
@@ -34,7 +33,7 @@ def get_market_strip() -> ComponentRenderer:
 
 
 def sparkline(values: Sequence[float], color: str) -> str:
-    """A small line chart as an image address. Streamlit removes SVG elements from HTML."""
+    """A small line chart as an image address."""
     low, high = min(values), max(values)
     height, step = (high - low) or 1, 100 / max(len(values) - 1, 1)
     points = " ".join(
@@ -46,7 +45,7 @@ def sparkline(values: Sequence[float], color: str) -> str:
         f'<polyline points="{points}" fill="none" stroke="{color}" stroke-width="2" '
         'vector-effect="non-scaling-stroke"/></svg>'
     )
-    return f"data:image/svg+xml,{percent_encode(svg)}"
+    return svg_address(svg)
 
 
 def price_heading(quote: Quote, change_percent: float) -> str:
@@ -70,6 +69,10 @@ def quote_card(quote: Quote, chosen: bool) -> str:
 
 def _choose_picked_coin() -> None:
     st.session_state["coin"] = st.session_state["market"]["picked"]
+
+
+def _close_chart() -> None:
+    st.session_state["coin"] = None
 
 
 @st.fragment(run_every=60)
@@ -106,7 +109,9 @@ def show_market(client: ApiClient) -> None:
 def show_coin(client: ApiClient, symbol: str) -> None:
     with st.container(border=True, key="coin-chart"):
         heading, choice = st.columns([2, 3])
-        choice = choice.container(horizontal=True, horizontal_alignment="right")
+        choice = choice.container(
+            horizontal=True, horizontal_alignment="right", vertical_alignment="center"
+        )
         label = choice.segmented_control(
             "Period of the chart",
             list(CHART_PERIODS),
@@ -114,6 +119,13 @@ def show_coin(client: ApiClient, symbol: str) -> None:
             required=True,
             key="chart-period",
             label_visibility="collapsed",
+        )
+        choice.button(
+            "",
+            icon=":material/close:",
+            help="Close the chart",
+            key="close-chart",
+            on_click=_close_chart,
         )
         period, axis_format, time_format = CHART_PERIODS[label]
         try:
@@ -176,4 +188,4 @@ def price_chart(
     dot = base.mark_point(color=color, filled=True, size=70).encode(
         opacity=alt.condition(nearest, alt.value(1), alt.value(0))
     )
-    return alt.layer(area, line, dot, pointer).properties(height=260)
+    return alt.layer(area, line, dot, pointer).properties(height=260, background="transparent")

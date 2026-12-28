@@ -40,7 +40,7 @@ def show_sentiment_chart(title: str, note: str, rows: list[tuple[str, int, int]]
     left = left.transform_filter("datum.position < 0")
     st.markdown(f"##### {title}")
     st.caption(note)
-    chart = alt.layer(bars, right, left).properties(height=alt.Step(26))
+    chart = alt.layer(bars, right, left).properties(height=alt.Step(26), background="transparent")
     st.altair_chart(chart, width="stretch", height="content")
 
 

@@ -39,7 +39,7 @@ def show_story(story: Story, traded: Collection[str]) -> None:
 
 
 def show_briefing(briefing: Briefing) -> None:
-    with st.container(border=True, key="briefing"):
+    with st.container(border=True, key="briefing", height="stretch"):
         st.subheader("Today in 30 seconds")
         st.markdown(plain(briefing.overview))
         for topic in briefing.topics:
@@ -52,7 +52,7 @@ def show_numbers(today: Overview, stories: int, report: RunReport) -> None:
     bullish = sum(coin.bullish for coin in today.coins)
     bearish = sum(coin.bearish for coin in today.coins)
     working = sum(not feed.error for feed in report.feeds)
-    numbers = st.columns(4)
+    numbers = st.container(key="numbers").columns(4)
     numbers[0].metric("Stories in 24 hours", stories, border=True)
     numbers[1].metric(
         "Leaning bullish",

@@ -1,6 +1,7 @@
 """The API and the web app, running on a real database and Pydantic AI's offline test model."""
 
 import runpy
+import struct
 import time
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
@@ -24,6 +25,7 @@ from crypto_news.config import bootstrap, get_settings
 from crypto_news.models import ArticleAnalysis, Briefing, FeedStatus, Link, RunReport, Topic
 from crypto_news.storage.store import Store
 from crypto_news.web.client import ApiClient, ApiError
+from crypto_news.web.frame import SOURCE_URL
 
 PRICES = {"BTC": (48, 50), "ETH": (10, 9), "PEPE": (4e-6, 3.9431e-6)}
 APP = Path(__file__).parent.parent / "streamlit_app.py"
@@ -190,6 +192,15 @@ def test_news_page_shows_articles_and_neutralises_their_markup(web: None) -> Non
     }
 
 
+def test_page_says_how_new_the_news_is_and_links_to_the_code(web: None) -> None:
+    page = open_page()
+    assert "News from 2 sources, updated 0 min ago" in [caption.value for caption in page.caption]
+    assert f'href="{SOURCE_URL}"' in " ".join(element.proto.body for element in page.get("html"))
+    footer = page.markdown[-1].value
+    assert f"© 2025-{datetime.now(UTC).year} Marsid Mali" in footer
+    assert f"[Source code]({SOURCE_URL})" in footer
+
+
 def test_news_page_filters(web: None) -> None:
     page = open_page()
     next(box for box in page.selectbox if box.label == "Source").select("Decrypt").run()
@@ -197,6 +208,9 @@ def test_news_page_filters(web: None) -> None:
     page.text_input[0].input("nothing like this").run()
     assert not page.exception
     assert page.info[0].value.startswith("Nothing found")
+    page.text_input[0].input("").run()
+    assert not page.info
+    assert "##### 1 story" in [m.value for m in page.markdown]
 
 
 def test_news_page_shows_the_briefing_and_every_source(
@@ -243,6 +257,18 @@ def test_page_shows_prices_and_logos_and_looks_up_a_coin(web: None) -> None:
     assert len(page.get("vega_lite_chart")) == charts
 
 
+def test_a_shared_link_shows_a_name_and_a_picture() -> None:
+    client = web_server()
+    html = client.get("/", headers={"X-Forwarded-Proto": "https", "Host": "news.test"}).text
+    assert "<title>Crypto News Assistant</title>" in html
+    assert '<meta property="og:title" content="Crypto News Assistant">' in html
+    assert '<meta property="og:image" content="https://news.test/preview.png">' in html
+    assert '<div id="root">' in html  # Streamlit's own page is still there.
+    picture = client.get("/preview.png")
+    assert picture.headers["content-type"] == "image/png"
+    assert picture.content[16:24] == struct.pack(">II", 1200, 630)
+
+
 def test_browsers_get_the_logos_from_the_web_app(web: None) -> None:
     client = web_server()
     logo = client.get("/logos/BTC")
@@ -271,6 +297,13 @@ def test_a_click_on_a_card_opens_its_coin(web: None, monkeypatch: pytest.MonkeyP
     assert len(page.get("vega_lite_chart")) == charts + 1
     [strip] = page.get("bidi_component")
     assert "quote chosen" in str(strip.proto)
+
+    page.button(key="close-chart").click().run()
+    assert not page.exception
+    assert len(page.get("vega_lite_chart")) == charts
+    assert page.session_state["coin"] is None
+    page.session_state["coin"] = "PEPE"
+    page.run()
 
     offline = httpx.MockTransport(lambda _: httpx.Response(503))
     live = app.state.service.market
@@ -358,6 +391,7 @@ def test_pages_explain_an_unreachable_api(monkeypatch: pytest.MonkeyPatch) -> No
     page = open_page()
     assert not page.exception
     assert page.error[0].value.startswith("The news service cannot be reached")
+    assert "Marsid Mali" in page.markdown[-1].value
 
 
 def test_reading_waits_for_a_host_that_is_waking_up() -> None:

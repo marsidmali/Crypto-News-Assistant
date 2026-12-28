@@ -64,15 +64,20 @@ def _start_new_chat() -> None:
 @st.fragment
 def show_chat(client: ApiClient, enabled: bool) -> None:
     chat: list[Exchange] = st.session_state.setdefault("chat-history", [])
-    with st.container(border=True, key="chat"):
+    with st.container(border=True, key="chat", height="stretch"):
         with st.container(
             horizontal=True, horizontal_alignment="distribute", vertical_alignment="center"
         ):
             st.subheader("Ask the assistant", width="content")
             if chat:
-                icon_name = ":material/edit_square:"
-                st.button("New chat", icon=icon_name, type="tertiary", on_click=_start_new_chat)
-        with st.container(height=CHAT_HEIGHT if chat else "content", border=False):
+                st.button(
+                    "New chat",
+                    icon=":material/edit_square:",
+                    type="tertiary",
+                    key="new-chat",
+                    on_click=_start_new_chat,
+                )
+        with st.container(height=CHAT_HEIGHT if chat else "stretch", border=False, key="messages"):
             for exchange in chat:
                 st.chat_message("user", avatar=USER_ICON).markdown(plain(exchange.question))
                 with st.chat_message("assistant", avatar=ASSISTANT_ICON):

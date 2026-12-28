@@ -28,4 +28,9 @@ def link(text: str, url: str) -> str:
 
 
 def icon(symbol: str) -> str:
-    return f'<img src="logos/{percent_encode(symbol)}" alt="" loading="lazy">'
+    return f'<img src="logos/{percent_encode(symbol)}" alt="">'
+
+
+def svg_address(svg: str) -> str:
+    """A drawing as an image address. Streamlit removes SVG elements from HTML."""
+    return f"data:image/svg+xml,{percent_encode(svg)}"

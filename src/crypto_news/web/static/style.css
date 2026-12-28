@@ -1,5 +1,6 @@
 .stMainBlockContainer {
-  padding-top: 4rem;
+  padding-top: 3rem;
+  padding-bottom: 2rem;
 }
 
 .stApp {
@@ -13,8 +14,71 @@
   background-clip: text;
   color: transparent;
   width: fit-content;
-  margin: 0 auto 2.5rem;
-  text-align: center;
+  margin: 0 auto;
+  padding: 0 0 1.25rem;
+}
+
+.st-key-header {
+  position: relative;
+  margin-bottom: 1.5rem;
+}
+
+.st-key-header p,
+.st-key-footer p {
+  text-wrap: balance;
+}
+
+.st-key-header > :has(.github) {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: auto;
+  z-index: 1;
+}
+
+.github img {
+  display: block;
+  width: 2.5rem;
+  height: 2.5rem;
+  opacity: 0.85;
+  transition: opacity 0.15s;
+}
+
+.github:hover img {
+  opacity: 1;
+}
+
+.st-key-numbers,
+.st-key-filters {
+  margin-top: 1.5rem;
+}
+
+.st-key-footer {
+  margin-top: 2rem;
+  padding-top: 1.25rem;
+  border-top: 1px solid #26324d;
+}
+
+.st-key-footer p {
+  color: #a5b1c7;
+  font-size: 0.875rem;
+}
+
+.st-key-footer a {
+  white-space: nowrap;
+}
+
+.st-key-briefing h3 {
+  padding: 0 0 1rem;
+}
+
+.st-key-chat h3 {
+  padding: 0;
+}
+
+/* Keeps the heading level with the one of the briefing. */
+.st-key-new-chat {
+  margin: -0.5rem 0;
 }
 
 [class*="st-key-story-"],
@@ -27,6 +91,19 @@
 .st-key-briefing,
 .st-key-chat {
   border-color: #4a5bb8;
+}
+
+/* The chat is as tall as the briefing next to it, and the messages take the space that is left. */
+[data-testid="stColumn"] [data-testid="stLayoutWrapper"]:has(.st-key-messages) {
+  flex: 1 0 auto;
+}
+
+/* Low enough to fit next to the briefing, so that questions do not move the page. */
+@media (min-width: 641px) {
+  [data-testid="stColumn"] [data-testid="stLayoutWrapper"]:has(> .st-key-messages) {
+    flex-basis: 18rem;
+    min-height: 0;
+  }
 }
 
 .st-key-chat [data-testid="stChatMessage"] {
@@ -167,10 +244,40 @@
   justify-content: space-between;
 }
 
-/* The periods go above the price on phones, away from the chart's own buttons. */
 @media (max-width: 640px) {
+  .stApp h1 {
+    font-size: 1.6rem;
+  }
+
+  .github img {
+    width: 1.75rem;
+    height: 1.75rem;
+  }
+
+  .st-key-numbers [data-testid="stColumn"],
+  .st-key-filters [data-testid="stColumn"]:not(:first-child) {
+    flex: 1 1 calc(50% - 1rem);
+    min-width: calc(50% - 1rem);
+  }
+
+  .st-key-numbers [data-testid="stMetricValue"] {
+    font-size: 1.5rem;
+  }
+
+  /* The periods go above the price, away from the chart's own buttons. */
   .st-key-coin-chart [data-testid="stHorizontalBlock"] {
     flex-wrap: wrap-reverse;
+  }
+
+  .st-key-coin-chart {
+    position: relative;
+  }
+
+  .st-key-close-chart {
+    position: absolute;
+    top: 4.5rem;
+    right: 1rem;
+    z-index: 1;
   }
 }
 
